@@ -1,0 +1,45 @@
+{
+  "name": "quietloop",
+  "version": "0.7.0",
+  "description": "Cheap, honest verification for AI coding agents: cached failures-only checks, a test-tampering guard and verification receipts.",
+  "keywords": [
+    "ai",
+    "agents",
+    "claude-code",
+    "codex",
+    "cursor",
+    "mcp",
+    "testing",
+    "ci",
+    "cache",
+    "verification"
+  ],
+  "homepage": "https://github.com/litsense-labs/quietloop#readme",
+  "bugs": {
+    "url": "https://github.com/litsense-labs/quietloop/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/litsense-labs/quietloop.git"
+  },
+  "license": "MIT",
+  "author": "Litsense <antony.devassy@litsense.in> (https://litsense.in)",
+  "type": "module",
+  "bin": {
+    "quietloop": "bin/quietloop.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "skill",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [{ "source": "/v1/events", "destination": "/api/v1/events" }],
+  "functions": { "api/v1/events.mjs": { "maxDuration": 15 } },
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "x-content-type-options", "value": "nosniff" },
+        { "key": "referrer-policy", "value": "no-referrer" },
+        { "key": "x-frame-options", "value": "DENY" }
+      ]
+    }
+  ]
+}

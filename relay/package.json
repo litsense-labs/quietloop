@@ -1,0 +1,6 @@
+{
+  "name": "quietloop-telemetry-relay",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" }
+}

@@ -1,0 +1,34 @@
+---
+name: quietloop
+description: How to run checks (type-check, lint, unit, integration, build), avoid test tampering, write a verification receipt and prepare a code review with the least tokens, in any repo that has `.claude/gates.json`. Use whenever you would run npm run verify / test / lint / build / test:integration, spawn a verify-runner, or review a diff before commit. Also explains the quietloop auto-check message that can appear when you finish a turn.
+---
+
+# Quietloop: code runs the steps, the AI reads only failures
+
+Each repo has `.claude/gates.json`: gate commands, the files each gate depends on, `quick`/`full` profiles (gates in `[ ]` run in parallel) and `reviewTriggers`.
+The runner is the `quietloop` command. A gate is skipped when it already passed on exactly the same inputs. It stops at the first red step and prints at most 40 error lines, grouped by file. Full logs stay in `.claude/state/logs/` (gitignored).
+
+## Rules
+
+1. **Run checks with the runner, from the repo root, in the main thread:**
+   - `quietloop --changed` **while working** (default): type-check, plus lint and tests only for the changed files. Takes seconds.
+   - `quietloop full` **before any commit**: everything, including integration and build. Use a Bash timeout of 600000.
+   - `quietloop` (`quick`): type-check, lint and all unit tests, when you want the whole quick set.
+   - One gate: `quietloop lint`. Machine-readable output: `--json`. More error lines: `--max-lines 80`.
+   Don't run the raw npm commands, and don't spawn a subagent (verify-runner) for gates.
+2. **Read only the summary.** Open `.claude/state/logs/<gate>.log` only if the error lines are not enough, and then with `grep -n`/`sed -n` ranges, never the whole log.
+3. **After a fix, re-run the same command.** Gates whose inputs didn't change are skipped for free. If a skip looks wrong, run `quietloop why <gate>`. Use `--force` only for a change the key can't see (for example a database change).
+4. **FLAKY** on a PASS line means that check failed earlier on the same code. Don't change code for it; mention it to the user.
+5. **Auto-check:** when you finish a turn that changed code, quietloop may stop you with "quietloop auto-check (round N of 3): checks are red". Fix the cause and finish again. Don't weaken or delete tests to make them pass. If a failure is unrelated to your change, say so plainly.
+6. **Review:** run `quietloop review-scope` (add `--base master` or `--base main` to review a whole branch).
+   - `REVIEW: NEEDED` → spawn the repo's reviewer agent if it has one, otherwise a general reviewer. Tell it to read `.claude/state/review.diff` plus only the files marked `!`, and not to explore.
+   - `REVIEW: optional` → review the small diff yourself, with no subagent.
+   - `already done` or `nothing changed` → skip.
+   After the findings are handled and the code is unchanged, run `review-done`.
+7. Repo rules still win. If a repo's CLAUDE.md demands a gate (for example `full` green before every commit), the runner is how you meet it, not a reason to skip it. Report exactly which gates ran, which were cached, and which were not run.
+8. If the output contains `quietloop: your 1-week savings report is ready`, tell the user straight away, with the file path and its summary table. `quietloop report` prints the current numbers on request.
+9. E2E (Playwright) is not in the runner. Run it as the repo's instructions say.
+10. **Tamper guard.** `GUARD:` / `TAMPER` lines list changes that can make checks pass without fixing anything (deleted or skipped tests, removed assertions, changed expected values, new lint/type suppressions, weakened settings). Never make checks green that way. If such a change is genuinely right (for example a test for code you removed), keep it and tell the user plainly what and why. The auto-check stops you once for findings that are new in your turn.
+11. **Receipt.** When you hand work over (final summary, commit message body or pull request), run `quietloop receipt` and include its output. Don't claim a check passed if the receipt says "not run" or "FAIL".
+
+If a repo has no `.claude/gates.json`, run `quietloop init` and check its inputs and reviewTriggers. If the command is missing, tell the user it needs to be installed (see the quietloop README).
