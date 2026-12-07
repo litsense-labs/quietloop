@@ -26,3 +26,9 @@ Tests create temporary git repositories in your OS temp folder and clean them up
 - Run `npm test` on your machine; CI runs the suite on Linux, Windows and macOS.
 - Update `README.md` and `CHANGELOG.md` when behaviour changes.
 - For new tamper-guard patterns, add both a case that must be found and a similar case that must **not** be found. False positives cost users trust.
+
+## Releasing (maintainers)
+
+1. Bump `version` in `package.json` and add a `## <version>` section to `CHANGELOG.md`.
+2. `npm publish --access public`.
+3. Push the tag: `git tag v<version> && git push origin v<version>`. The Release workflow creates the GitHub release from the changelog section.
