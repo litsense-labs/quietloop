@@ -1,20 +1,21 @@
 # quietloop
 
+[![npm](https://img.shields.io/npm/v/quietloop)](https://www.npmjs.com/package/quietloop)
+[![CI](https://github.com/litsense-labs/quietloop/actions/workflows/ci.yml/badge.svg)](https://github.com/litsense-labs/quietloop/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+![Node.js 22+](https://img.shields.io/badge/node-%3E%3D22-brightgreen)
+
 **Cheap, honest verification for AI coding agents.**
 
-AI coding agents (Claude Code, Codex, Cursor and others) have three verification problems:
+quietloop runs your project's checks (type-check, lint, tests, build) as a small, deterministic workflow. It skips work that has already passed on identical inputs, reports only the lines that matter when something fails, detects changes that weaken your tests, and records a verifiable receipt of exactly what ran on exactly which code. There is no AI inside quietloop: it is plain code, so the same inputs always produce the same result.
 
-- **Cost.** Much of their token budget goes on routine checks: running type-check, lint, tests and build, reading long logs when everything passed, and re-running checks on code that has not changed.
-- **"Done" that isn't.** Agents sometimes make checks pass by deleting or skipping tests, removing assertions, changing expected values or silencing lint and type errors.
-- **Review.** Reviewers can't easily tell what was actually checked on the code in front of them.
-
-quietloop moves the loop into plain code, with no AI inside. It runs your checks as a small workflow of jobs, skips any job that already passed on exactly the same inputs, and prints only the lines that matter when something fails. It reads test results from the tools' own reports, flags changes that weaken checks, and produces a receipt of what ran on exactly this code.
+It works with any coding agent (Claude Code, Codex, Cursor, Gemini CLI, Copilot) and just as well for people at a terminal or in CI.
 
 ```text
 GATES full @ tree 31bc7971 (my-app)
   type-check   SKIP (passed on this exact code)
   lint         SKIP (passed on this exact code)
-  test         PASS 44s
+  test         PASS 44s, 412 of 412 test(s) passed
   integration  FAIL 12s (exit 1) full log: .claude/state/logs/integration.log
 --- integration: 2 of 2 error lines ---
  FAIL  tests/integration/orders.test.ts > PATCH refuses another account
@@ -23,99 +24,159 @@ AssertionError: expected 200 to be 403
 RESULT: FAIL (integration)
 ```
 
+## Contents
+
+- [Why quietloop](#why-quietloop)
+- [Features](#features)
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [Configuration](#configuration)
+- [Running checks](#running-checks)
+- [How caching works](#how-caching-works)
+- [Tool adapters](#tool-adapters)
+- [Tamper guard](#tamper-guard)
+- [Verification receipts](#verification-receipts)
+- [Policy pin](#policy-pin)
+- [Continuous integration](#continuous-integration)
+- [Using with AI agents](#using-with-ai-agents)
+- [Command reference](#command-reference)
+- [Security model](#security-model)
+- [Privacy and telemetry](#privacy-and-telemetry)
+- [Troubleshooting](#troubleshooting)
+- [Development](#development)
+- [License](#license)
+
+## Why quietloop
+
+AI coding agents verify their work by running the same checks a developer would. That loop has three recurring problems.
+
+| Problem | What happens | What quietloop does |
+|---|---|---|
+| **Cost** | Agents spend a large share of their token budget running checks, reading long logs that say everything passed, and re-running checks on code that did not change. | Caches each check against its exact inputs and prints only failure lines. A green run costs a few lines of output. |
+| **False "done"** | Under pressure to finish, an agent may delete or skip a test, remove an assertion, change an expected value, or silence a lint or type error. | The tamper guard reports these changes on every run, and a pinned check policy blocks runs whose checks were weakened. |
+| **Unclear evidence** | A reviewer cannot easily tell what was actually checked on the code in front of them. | A receipt lists every check, its result, its command and an output digest, tied to the exact git tree, with an option to sign it in CI. |
+
 ## Features
 
-- **Workflows of jobs.** `quietloop.yml` declares jobs (with `needs`, timeouts, retries, optional jobs, working folders) and workflows that run them in parallel steps. Every run is validated first and journaled, so `quietloop status` can show what happened, even after a crash.
-- **Tool adapters.** TypeScript, Vitest, Jest, Playwright and any JUnit-writing tool: results come from the tool's report, so "exit 0 but 3 tests failed", "no tests ran" and "build wrote nothing" are failures. Jobs run without a shell unless you ask for one.
-- **Input-aware cache.** Each check is keyed on the files it depends on, its command, the runtime version and any declared environment files. Unchanged inputs mean an instant skip.
-- **Failures only.** Error lines are extracted per tool (tsc, ESLint, Vitest, pytest, ruff, mypy, Next.js build), grouped by file, with stack noise removed. Full logs stay on disk.
-- **Parallel steps.** Independent checks run together; the run stops after the first failing step.
-- **Changed-files mode.** While iterating, lint and test only what changed.
-- **Flaky detection.** A check that passes on inputs it just failed on is flagged, so agents do not "fix" working code.
-- **Tamper guard.** Flags deleted or skipped tests, removed or weakened assertions, changed expected values, new lint/type suppressions and weakened check settings.
-- **Verification receipt.** A short report of what ran on exactly this code, for a pull request, with each command, its exit code and an output digest, marked as observed by quietloop or claimed from elsewhere (`quietloop import`). Also available as an in-toto statement, with a command that checks the receipt matches the code.
-- **Policy pin.** A person can pin the check config; if anything (an agent included) then weakens a job or drops it from the workflow, runs are blocked until a person approves the change.
-- **GitHub Action.** Runs the checks on every pull request, marks tamper findings on the changed lines, puts the receipt in the job summary and can sign it with a GitHub artifact attestation.
-- **Any agent.** Rules for `AGENTS.md` (Codex, Cursor, Gemini CLI, Copilot and others) and a built-in MCP server.
-- **Agent auto-check.** An optional Claude Code hook runs the checks when the agent finishes a turn and sends failures back to it, with a hard limit of three rounds.
-- **Review scoping.** Prepares a single diff file and says whether a review is needed, based on the paths you mark as sensitive.
-- **Nothing to install but quietloop.** Its two libraries (Zod and YAML) are bundled.
+**Running checks**
+- **Workflows of jobs.** Declare jobs in `quietloop.yml` with dependencies, timeouts, retries, working directories and optional jobs, and group them into workflows whose steps run in parallel.
+- **Validated before running.** The whole configuration is checked with a strict schema first: unknown keys, cycles, missing jobs and paths outside the repository are all reported at once.
+- **No shell by default.** Jobs given as a program and its arguments run directly, so quoting, `$(...)` and `;` in arguments are never interpreted.
+- **Tool adapters** for TypeScript, Vitest, Jest, Playwright Test, npm scripts, builds and any tool that writes JUnit XML. Results come from the tool's own report.
+- **Changed-files mode** for fast iteration: lint and test only what the changed files touch.
+- **Reliable execution.** Per-job timeouts and cancellation stop the whole process tree; a second run in the same repository waits for the first; every run is journaled, and a run whose process died is reported as interrupted.
 
-## Requirements
+**Saving tokens and time**
+- **Input-aware cache.** Each job is keyed on the files it reads, its command, the tool and runtime versions, and declared environment files.
+- **Failures only.** Error lines are extracted per tool, grouped by file, with stack noise removed. Full logs stay on disk.
+- **Flaky detection.** A job that passes on inputs it just failed on is flagged, so agents don't "fix" code that works.
 
-- Node.js 22 or later
-- git
+**Honest evidence**
+- **Tamper guard** for deleted or skipped tests, removed or weakened assertions, changed expected values, new suppressions and weakened settings.
+- **Verification receipts** in Markdown, JSON or in-toto format, distinguishing results quietloop observed from results reported to it.
+- **Policy pin** that blocks runs when the definition of "green" changes without a person's approval.
+- **GitHub Action** that annotates pull requests, writes the receipt to the job summary and can sign it with an artifact attestation.
+
+**Integration**
+- **Any agent:** an `AGENTS.md` rules block, an MCP server, and a Claude Code skill with an optional auto-check hook.
+- **Zero dependencies to install.** quietloop's two libraries (Zod and YAML) are bundled into the package.
 
 ## Installation
 
+Requirements: **Node.js 22 or later** and **git**. quietloop runs on Linux, macOS and Windows.
+
 ```bash
 npm install -g quietloop
-quietloop install-skill        # optional: installs the Claude Code skill
+quietloop --version
+```
+
+Or run it without installing: `npx quietloop`.
+
+Optional, for Claude Code users:
+
+```bash
+quietloop install-skill        # teaches Claude Code how to use quietloop
+quietloop hooks install        # runs the checks automatically when Claude finishes a turn
 ```
 
 ## Quick start
 
 ```bash
 cd your-repo
-quietloop init --yaml          # writes quietloop.yml from your package.json
-quietloop validate             # checks it
-quietloop                      # runs the quick workflow
-quietloop full                 # runs everything; use before a commit
-quietloop status               # what the last run did
+quietloop init --yaml          # 1. write quietloop.yml from your package.json scripts
+quietloop validate             # 2. check the configuration
+quietloop workflows            # 3. see the jobs and workflows it defines
+quietloop                      # 4. run the quick workflow while you work
+quietloop --changed            #    or only what your changes touch
+quietloop full                 # 5. run everything before you commit
+quietloop receipt              # 6. print the evidence for your pull request
 ```
 
-## Commands
-
-| Command | Description |
-|---|---|
-| `quietloop init [--yaml]` | Create `quietloop.yml` (`--yaml`) or `.claude/gates.json` from `package.json` scripts or `pyproject.toml`, and gitignore `.claude/state/` |
-| `quietloop` | Run the `quick` workflow |
-| `quietloop full` | Run the `full` workflow |
-| `quietloop run <workflow\|job>...` | Run the named workflows or jobs |
-| `quietloop --changed` | Run in changed-files mode |
-| `--json` · `--max-lines N` · `--force` | JSON output · error-line limit · ignore the cache |
-| `quietloop why <job>` | Show what the job's cache key is made of and whether it will be skipped |
-| `quietloop status [<run-id>]` · `quietloop runs` | One run's state, jobs, attempts and failure lines · recent runs |
-| `quietloop validate` · `quietloop workflows` · `quietloop detect` | Validate the config · list workflows and jobs · show what quietloop finds in the repo |
-| `quietloop policy [show\|pin\|unpin]` | The check-policy fingerprint; pinning needs a person at a terminal |
-| `quietloop hooks install` | Install the Claude Code auto-check hooks (`uninstall` and `status` also available) |
-| `quietloop review-scope [--base <branch>]` | Write `.claude/state/review.diff` and report whether a review is needed |
-| `quietloop review-done` | Mark the current code as reviewed |
-| `quietloop guard [--base <branch>] [--json]` | List possible test or check tampering; exit code 1 if any |
-| `quietloop receipt [--workflow <name>] [--base <branch>] [--out file] [--json \| --in-toto]` | Evidence of what ran on exactly this code |
-| `quietloop import <job> --junit <file> [--note <text>]` | Record a result run elsewhere; receipts mark it as claimed |
-| `quietloop verify-receipt <receipt.json>` | Exit 0 only if the receipt (plain or in-toto) was made for the current code |
-| `quietloop ci [workflow] [--base <branch>] [--out dir]` | For CI: run the checks (default `full`) and write the receipt files; on GitHub Actions also the job summary and annotations |
-| `quietloop init --agents` | Add the quietloop rules to `AGENTS.md` (and `CLAUDE.md` if present) |
-| `quietloop mcp` | Start the MCP server (stdio) |
-| `quietloop report [--days N] [--out file]` | Local report of time and tokens saved |
-| `quietloop telemetry on\|off\|status` | Manage anonymous usage statistics |
-
-The exit code is `0` when all mandatory jobs pass and non-zero otherwise. Every command, with its options and exit codes, is in [docs/commands.md](docs/commands.md).
+`init` also adds `.claude/state/` (cache, logs and run journal) to `.gitignore`. Review the generated `inputs` and `reviewTriggers` so they fit your repository.
 
 ## Configuration
 
-`quietloop.yml` at the repository root:
+quietloop reads `quietloop.yml` (or `quietloop.yaml`) from the repository root.
 
 ```yaml
 version: 1
+project:
+  name: my-app
+defaults:
+  timeout: 15m
+  inputs: ["**", "!**/*.md", "!docs/**"]   # docs never affect type-check, lint or tests
+
 jobs:
-  type-check: { adapter: tsc }
+  type-check:
+    adapter: tsc
+
   lint:
     run: [npm, run, lint]                 # a program and its arguments: no shell
-    changed: { run: [npx, eslint, "{files}"], match: ["**/*.{ts,tsx}"] }
-  test: { adapter: vitest, changed: true, retries: 1 }
-  build: { adapter: build, with: { outputs: [dist/index.html] }, needs: [type-check], timeout: 30m }
-  e2e: { adapter: playwright, needs: [build], optional: true }
+    changed:
+      run: [npx, eslint, "{files}"]       # in --changed mode, lint only the changed files
+      match: ["**/*.{ts,tsx,js,jsx}"]
+
+  test:
+    adapter: vitest
+    changed: true                         # vitest related <changed files>
+    retries: 1
+
+  build:
+    adapter: build
+    with: { outputs: [dist/index.html] }  # fails if the build doesn't rewrite this file
+    needs: [type-check]
+    inputs: ["**"]
+    timeout: 30m
+
+  e2e:
+    adapter: playwright
+    needs: [build]
+    optional: true                        # reported, but doesn't fail the workflow
+
 workflows:
-  quick: [[type-check, lint, test]]
-  full: [[type-check, lint, test], build, e2e]
+  quick: [[type-check, lint, test]]       # one step: three jobs in parallel
+  full:
+    description: Before a commit
+    jobs: [[type-check, lint, test], build, e2e]
+
+env: [.env.local]                         # hashed into every cache key, never stored
 reviewTriggers: ["src/api/**", "**/*auth*"]
 ```
 
-The full reference is in [docs/config.md](docs/config.md), the adapters in [docs/adapters.md](docs/adapters.md), and working files in [examples/](examples/). The whole file is validated before anything runs.
+**Jobs** use exactly one of `adapter` (a tool adapter), `run` (a program and its arguments, no shell) or `shell` (a command line, when you need pipes or `&&`). Each job may set `inputs`, `needs`, `cwd`, `timeout` (default 60 minutes), `retries`, `optional` and `changed`.
 
-The original format, `.claude/gates.json`, still works and runs on the same engine (gates are shell commands, profiles are workflows):
+**Workflows** are lists of steps; a step is a job or a list of jobs that run in parallel. A job's `needs` always run first, even if the workflow does not list them. When `quick` or `full` is not defined, it means every job.
+
+| Document | Contents |
+|---|---|
+| [docs/config.md](docs/config.md) | Every key, its type and limits, how programs are found, and the run lifecycle |
+| [docs/adapters.md](docs/adapters.md) | Each adapter's command, the report it reads and its options |
+| [examples/](examples/) | Working configurations for a Node app, a monorepo and a Python service |
+
+<details>
+<summary>The original <code>.claude/gates.json</code> format (still supported)</summary>
+
+Repositories set up with quietloop 0.8 or earlier keep working without changes. Gates are shell commands and profiles become workflows; both run on the same engine. When both files exist, `quietloop.yml` is used.
 
 ```json
 {
@@ -127,12 +188,7 @@ The original format, `.claude/gates.json`, still works and runs on the same engi
       "changed": "npx eslint {files}",
       "changedMatch": ["**/*.{ts,tsx,js,jsx,mjs,cjs}"]
     },
-    "test": {
-      "cmd": "npm test",
-      "inputs": ["**", "!**/*.md", "!docs/**"],
-      "changed": "npx vitest related --run --passWithNoTests {files}",
-      "changedMatch": ["**/*.{ts,tsx,js,jsx,mjs,cjs}"]
-    },
+    "test": { "cmd": "npm test", "inputs": ["**", "!**/*.md", "!docs/**"] },
     "build": { "cmd": "npm run build" }
   },
   "env": [".env.local"],
@@ -140,48 +196,90 @@ The original format, `.claude/gates.json`, still works and runs on the same engi
     "quick": [["type-check", "lint", "test"]],
     "full": [["type-check", "lint", "test"], "build"]
   },
-  "reviewTriggers": ["src/api/**", "**/models/**", "**/*auth*"],
+  "reviewTriggers": ["src/api/**", "**/*auth*"],
   "hook": { "enabled": true, "profile": "quick", "changed": true }
 }
 ```
 
-| Key | Meaning |
+</details>
+
+## Running checks
+
+```bash
+quietloop                      # the quick workflow
+quietloop full                 # the full workflow
+quietloop run lint test        # named jobs or workflows
+quietloop --changed            # changed-files mode
+quietloop full --json          # machine-readable result
+```
+
+| Option | Effect |
 |---|---|
-| `gates.<name>.cmd` | Shell command to run. A gate may also be a plain string. |
-| `gates.<name>.inputs` | Globs the gate depends on; `!` excludes. Omit to depend on every file. |
-| `gates.<name>.keyCommands` | Extra commands whose output joins the cache key (for example a schema version). |
-| `gates.<name>.changed` / `changedMatch` | Command and file filter for changed-files mode; `{files}` is replaced with the matching files. |
-| `env` | Files hashed into every key, even if gitignored. Their contents are never stored or sent. |
-| `profiles` | Ordered steps; an inner array runs in parallel. |
-| `reviewTriggers` | Paths that make `review-scope` report a review as needed. |
-| `hook` | Auto-check settings for this repository. |
+| `--changed` | Jobs with a `changed` setting run only on the changed files; jobs whose inputs did not change are skipped. |
+| `--force` | Ignore the cache and run every job. |
+| `--json` | Print a single JSON object with each job's outcome, test counts, failure lines and the run id. |
+| `--max-lines N` | Show up to N failure lines (default 40). |
+
+**What a run does.** quietloop validates the configuration, waits if another run is active in the same repository, then moves each job through `QUEUED → RUNNING → SUCCEEDED | FAILED | CANCELLED` (or `BLOCKED` when a job it needs failed). After the first mandatory failure no new job starts; running jobs finish. Ctrl+C cancels the run and stops every child process.
+
+**After a run.** `quietloop status` shows the last run job by job (state, attempts, time, test counts, failure lines); `quietloop runs` lists recent runs. Both read the journal in `.claude/state/runs/`.
+
+**Exit codes**
+
+| Code | Meaning |
+|---|---|
+| `0` | Every mandatory job passed (optional jobs may have failed). |
+| `1` | A mandatory job failed or was blocked, or the check policy does not match its pin. |
+| `2` | A usage or configuration problem; nothing was run. |
+| `130` | Cancelled with Ctrl+C. |
 
 ## How caching works
 
-The cache key is computed from a temporary git index, so your staging area is never modified. It covers the gate's input files (tracked and untracked), its command, the Node.js version, declared environment files and `keyCommands` output. A gate is skipped only when it passed on an identical key. Use `quietloop why <gate>` to inspect a key, and `--force` for changes the key cannot see, such as a database migration.
+Before running a job, quietloop computes a key from:
 
-State and logs are stored in `.claude/state/`, which `init` adds to `.gitignore`.
+- the contents of the job's input files, tracked and untracked, read through a temporary git index (your staging area is never touched);
+- the job's command, or its adapter and options;
+- the version of the tool it runs and of Node.js;
+- the contents of declared `env` files, and the output of `keyCommands`.
+
+If the job already passed with an identical key, it is skipped. Changing a file outside the job's `inputs` does not invalidate it. Use `quietloop why <job>` to see what a key is made of and whether the next run will skip the job, and `--force` for changes the key cannot see (such as a database migration).
+
+## Tool adapters
+
+An adapter builds the command for a tool, runs it without a shell, then reads the tool's own report. This catches failures that an exit code alone would miss.
+
+| Adapter | Runs | Result read from | `--changed` |
+|---|---|---|---|
+| `tsc` | `tsc --noEmit` | Each `file(line,col): error TSxxxx` | — |
+| `vitest` | `vitest run` | JUnit report | `vitest related` |
+| `jest` | `jest --ci --json` | Jest JSON report | `--findRelatedTests` |
+| `playwright` | `playwright test` | JUnit report | — |
+| `npm-script` | `npm run <script>` | Exit code | — |
+| `build` | `npm run build` | Exit code, and each declared output must be rewritten | — |
+| `junit` | Any program (pytest, Go, Maven, ...) | The JUnit XML file it writes | — |
+
+The following count as failures even when the tool exits with code 0: a report that lists failed tests, a missing report (reports left over from an earlier run are deleted before each run), a run in which no tests executed, and a build that did not write its declared outputs. Tools are run from your project's `node_modules`, never downloaded on demand. See [docs/adapters.md](docs/adapters.md) for options and examples.
 
 ## Tamper guard
 
-After every run, quietloop compares your changes with the last commit and reports anything that can make checks pass without fixing the code:
+After every run, quietloop compares your changes with the last commit (or, with `--base`, with a branch) and reports anything that could make checks pass without fixing the code.
 
 | Finding | Example |
 |---|---|
-| `test-deleted` | `src/cart.test.ts` deleted |
-| `assert-removed` | a test file lost `expect(...)` or `assert` lines |
-| `test-skipped` | `it.skip(`, `describe.only(`, `@pytest.mark.skip` added |
+| `test-deleted` | `src/cart.test.ts` was deleted |
+| `assert-removed` | A test file lost `expect(...)` or `assert` lines |
+| `test-skipped` | `it.skip(`, `describe.only(` or `@pytest.mark.skip` was added |
 | `expected-changed` | `expect(total).toBe(300)` became `toBe(250)` |
-| `assert-weakened` | `expect(total).toBe(300)` became `expect(total).toBeDefined()`, `assertEqual` became `assertTrue`, `toHaveBeenCalledWith(x)` became `toHaveBeenCalled()` |
-| `suppression-added` | `// eslint-disable-next-line`, `// @ts-ignore`, `# noqa`, `# type: ignore` added |
+| `assert-weakened` | `toBe(300)` became `toBeDefined()`; `assertEqual` became `assertTrue`; `toHaveBeenCalledWith(x)` became `toHaveBeenCalled()` |
+| `suppression-added` | `// eslint-disable-next-line`, `// @ts-ignore`, `# noqa` or `# type: ignore` was added |
 | `config-weakened` | `"strict": false`, a lint rule set to `"off"`, `continue-on-error: true`, `\|\| true` |
-| `test-script-changed` / `gates-config-changed` | the commands that define "green" were edited |
+| `test-script-changed`, `gates-config-changed` | The commands or configuration that define "green" were edited |
 
-A finding is a prompt to look, not proof of a problem: a test can be deleted for a good reason. In normal runs findings are warnings. Set `"guard": { "block": true }` to make them fail the run. Allow intended ones with `"guard": { "allow": ["test-deleted:legacy/**"] }` (finding id, optionally with a path glob). Run `quietloop guard --base main` on a branch, or in CI, to check a whole pull request.
+A finding is a prompt to look, not proof of wrongdoing: tests are sometimes deleted for good reasons. By default findings are warnings. To make them fail the run, set `guard: { block: true }`. To accept an intended change, add it to `guard: { allow: ["test-deleted:legacy/**"] }` (a finding id, optionally followed by a path glob). Run `quietloop guard --base main` to review a whole branch.
 
-With the Claude Code auto-check installed, findings that are new in the agent's turn stop the agent once, with a request to undo the change or explain it to you.
+With the Claude Code auto-check installed, findings that are new in the agent's turn stop the agent once and ask it to undo the change or explain it to you.
 
-## Verification receipt
+## Verification receipts
 
 ```text
 ### quietloop verification receipt: VERIFIED
@@ -198,13 +296,41 @@ Workflow: full (`7a01c3d9e2f4`) · config quietloop.yml · policy pinned and mat
 Tamper guard vs main: no deleted or skipped tests, removed or weakened assertions, silenced checks or weakened settings.
 ```
 
-`quietloop receipt` lists each job of the `full` workflow (or `--workflow <name>`) and whether it passed on exactly the current code, observed by quietloop or claimed through `quietloop import`. A check that passed before the code changed shows as "not run". Paste it into a pull request, or save it with `--json --out receipt.json`; `quietloop verify-receipt receipt.json` exits 0 only when the receipt matches the code it is run on.
+`quietloop receipt` lists each job of the `full` workflow (or `--workflow <name>`) and whether it passed on **exactly** the current code, uncommitted changes included. A job that passed before the code changed shows as "not run".
 
-The JSON receipt (`"receipt": 3`) records, per check, the command, its exit code and a SHA-256 digest of its output (the output itself stays on disk), plus where it ran: quietloop and Node.js versions, operating system, and the CI run if there was one. `--in-toto` writes the same receipt as an [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) with predicate type `https://github.com/litsense-labs/quietloop/receipt/v3`. Its subject is the git tree, plus the commit when nothing was uncommitted. `verify-receipt` accepts both forms, and receipts from earlier versions. Verdicts, claims and the policy pin are explained in [docs/evidence.md](docs/evidence.md).
+**Evidence.** Each result is either *observed* (quietloop ran the process itself and recorded its exit code, output digest, test counts and duration) or *claimed* (reported with `quietloop import <job> --junit <report.xml>`, for example from an E2E run on a device lab).
 
-A receipt is evidence, not authority: anyone can edit a JSON file, and a run on a developer's machine can't prove itself. For evidence that someone else can check, run quietloop in CI and sign the receipt there (see below).
+**Verdicts**
 
-## GitHub Action
+| Verdict | Meaning |
+|---|---|
+| `verified` | Every mandatory job passed, observed by quietloop, with no tamper findings. |
+| `verified-with-claims` | Every mandatory job passed, but at least one only by claim. |
+| `verified-with-findings` | Every mandatory job passed, but the tamper guard found something to review. |
+| `not-verified` | A mandatory job failed or did not run on this code, or the check policy does not match its pin. |
+
+**Formats.** `--json` writes the full receipt (format version 3): code tree and commit, configuration, workflow and policy fingerprints, environment, and per check the command, tool version, exit code and SHA-256 output digest. `--in-toto` wraps it in an [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) whose subject is the git tree. `quietloop verify-receipt <file>` exits 0 only when a receipt (from any quietloop version) was made for the code it is run on.
+
+**What a receipt is not.** A receipt is evidence of what ran, not proof that the code is correct, and a JSON file can be edited by hand. For evidence that someone else can trust, produce the receipt in CI and sign it there (see [Continuous integration](#continuous-integration)). Details: [docs/evidence.md](docs/evidence.md).
+
+## Policy pin
+
+The **check policy** is the part of the configuration that defines "green": the jobs, their commands and options, inputs, dependencies, timeouts, retries, which jobs are optional, the workflows and the guard settings. Its fingerprint ignores formatting and comments.
+
+```bash
+quietloop policy               # show the fingerprint and whether it matches a pin
+quietloop policy pin           # approve the current checks
+quietloop policy unpin
+```
+
+Once a policy is pinned, a run whose policy differs is **blocked** before anything executes (`RESULT: FAIL (policy)`), `quietloop validate` exits 1, and receipts are `not-verified`, until a person reviews the change and pins again. This prevents an agent from quietly making a test job optional, removing it from a workflow or replacing its command.
+
+- **Locally**, pins are stored in `~/.quietloop/pins.json`, outside the repository. `pin` and `unpin` refuse to run in CI, under a detected AI agent, through MCP, or without an interactive terminal.
+- **In CI**, provide the expected fingerprint through `QUIETLOOP_POLICY_SHA256` or the GitHub Action's `policy` input, sourced from a protected repository variable that a pull request cannot change. This is the stronger guarantee.
+
+## Continuous integration
+
+### GitHub Action
 
 ```yaml
 name: quietloop
@@ -231,59 +357,114 @@ jobs:
       - uses: litsense-labs/quietloop@v0.9.0
         with:
           attest: true
-          policy: ${{ vars.QUIETLOOP_POLICY }}   # optional: the pinned check-policy fingerprint
+          policy: ${{ vars.QUIETLOOP_POLICY }}   # optional
 ```
 
-The action runs the `full` workflow from your `quietloop.yml` (or `.claude/gates.json`) and checks the pull request for tampering against its target branch (on a push, against the previous commit). It then:
+The action runs the `full` workflow, checks the pull request for tampering against its target branch (on a push, against the previous commit), and then:
 
-- writes the receipt into the job summary;
-- marks each tamper finding as a warning on the changed line, or as an error when `"guard": { "block": true }` is set;
-- uploads `quietloop-receipt.json`, `.intoto.json` and `.md` as an artifact. Check logs are never uploaded;
-- with `attest: true`, signs the receipt with a [GitHub artifact attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations). Anyone can then check that the receipt came from your workflow, unchanged: `gh attestation verify quietloop-receipt.json -R owner/repo`. Attestations are available for public repositories; private repositories may need GitHub Enterprise Cloud.
+- writes the receipt to the job summary;
+- annotates each tamper finding on the changed line, as a warning, or as an error when the guard blocks;
+- uploads `quietloop-receipt.json`, `.intoto.json` and `.md` as an artifact (check logs are never uploaded);
+- with `attest: true`, signs the receipt with a [GitHub artifact attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations), which anyone can verify with `gh attestation verify quietloop-receipt.json -R owner/repo`.
 
-Inputs: `profile` (the workflow, default `full`), `base`, `working-directory`, `artifact-name` (make it unique per matrix job), `policy` (the expected check-policy fingerprint; keep it in a protected repository variable so a pull request can't change it), `attest` (default `false`). Outputs: `verdict` (`verified`, `verified-with-claims`, `verified-with-findings` or `not-verified`) and `receipt` (the receipt's path). The job fails when a check fails, when the check config isn't the pinned policy, or when there are findings and the guard is set to block. Anonymous usage statistics are off inside the action.
+| Input | Default | Description |
+|---|---|---|
+| `profile` | `full` | Workflow (or job names) to run. |
+| `base` | target branch | Branch or commit the tamper guard compares with. |
+| `working-directory` | `.` | Folder inside the repository to run in. |
+| `artifact-name` | `quietloop-receipt` | Name of the uploaded artifact; make it unique in a matrix. |
+| `policy` | — | Expected check-policy fingerprint. Keep it in a protected repository variable. |
+| `attest` | `false` | Sign the receipt. Needs the `id-token` and `attestations` write permissions. |
 
-To make it a merge requirement, add the job as a required status check in your branch protection rules. Don't put path filters on that workflow: when a pull request skips a required workflow, GitHub leaves the check waiting forever. Add build output and other generated files to `.gitignore`, so the receipt's tree is the code you committed.
+| Output | Description |
+|---|---|
+| `verdict` | `verified`, `verified-with-claims`, `verified-with-findings` or `not-verified` |
+| `receipt` | Path to `quietloop-receipt.json` |
 
-Other CI systems can run `npx quietloop ci` and keep the files it writes.
+The job fails when a check fails, when the configuration does not match the pinned policy, or when there are findings and the guard blocks. To require it before merging, add the job as a required status check in your branch protection rules, and do not add path filters to that workflow (a skipped required workflow leaves the check pending). Artifact attestations are available for public repositories; private repositories may require GitHub Enterprise Cloud.
+
+### Other CI systems
+
+Run `npx quietloop ci` (default workflow `full`, `--base <ref>` for the guard, `--out <dir>` for the receipt files) and keep the files it writes. It exits 1 when a check fails.
 
 ## Using with AI agents
 
-- **Any agent:** `quietloop init --agents` adds a short, marked rules block to `AGENTS.md` (and to `CLAUDE.md` if the repository has one that does not import `AGENTS.md`). Re-running updates the block and touches nothing else.
-- **MCP:** register `quietloop mcp` as a stdio MCP server in your agent. Tools: `run_checks`, `run_workflow`, `detect_project`, `list_workflows`, `validate_workflow`, `get_execution_status`, `get_execution_report`, `guard`, `receipt`, `verify_receipt`, `review_scope` (details in [docs/commands.md](docs/commands.md#mcp-tools)). None of them can pin the policy, import a claim, edit the config or skip a mandatory job. Example for a project `.mcp.json`:
+| Agent | Setup |
+|---|---|
+| Any agent | `quietloop init --agents` adds a short, marked rules block to `AGENTS.md` (and to `CLAUDE.md` when it does not import `AGENTS.md`). Re-running updates only that block. |
+| MCP clients | Register `quietloop mcp` as a stdio server, for example in `.mcp.json`: `{ "mcpServers": { "quietloop": { "command": "quietloop", "args": ["mcp"] } } }` |
+| Claude Code | `quietloop install-skill`, and optionally `quietloop hooks install`, which runs the checks when Claude finishes a turn that changed code and sends failures back to it (at most three rounds). |
 
-  ```json
-  { "mcpServers": { "quietloop": { "command": "quietloop", "args": ["mcp"] } } }
-  ```
+**MCP tools:** `run_checks`, `run_workflow`, `detect_project`, `list_workflows`, `validate_workflow`, `get_execution_status`, `get_execution_report`, `guard`, `receipt`, `verify_receipt` and `review_scope`. Each call runs the quietloop CLI with a fixed argument list and no shell, and every argument is validated. By design, no tool can pin the policy, import a claimed result, edit the configuration, skip a mandatory job or deploy.
 
-- **Claude Code:** `quietloop install-skill`, and optionally `quietloop hooks install` for the auto-check.
+## Command reference
+
+| Command | Description |
+|---|---|
+| `quietloop [<workflow>\|<job>...]` | Run workflows or jobs (default `quick`) |
+| `quietloop run <workflow\|job>...` | The same, with an explicit verb |
+| `quietloop why <job>` | Explain a job's cache key and whether it will be skipped |
+| `quietloop status [<run-id>]` · `quietloop runs` | Inspect one run · list recent runs |
+| `quietloop init [--yaml] [--agents] [--force]` | Create a configuration from `package.json` or `pyproject.toml` |
+| `quietloop validate` · `quietloop workflows` · `quietloop detect` | Validate the configuration · list workflows and jobs · show what quietloop finds in the repository |
+| `quietloop policy [show\|pin\|unpin]` | Show or pin the check policy |
+| `quietloop guard [--base <ref>] [--json]` | List possible test or check tampering |
+| `quietloop receipt [--workflow <name>] [--base <ref>] [--out <file>] [--json\|--in-toto]` | Evidence of what ran on this exact code |
+| `quietloop verify-receipt <file>` | Check that a receipt was made for the current code |
+| `quietloop import <job> --junit <file> [--note <text>]` | Record a result run elsewhere, as a claim |
+| `quietloop review-scope [--base <ref>]` · `quietloop review-done` | Prepare a review diff and say whether a review is needed · mark the code as reviewed |
+| `quietloop ci [<workflow>] [--base <ref>] [--out <dir>]` | Run in CI and write the receipt files |
+| `quietloop hooks install\|uninstall\|status` | Manage the Claude Code auto-check |
+| `quietloop mcp` · `quietloop install-skill` | Start the MCP server · install the Claude Code skill |
+| `quietloop report [--days N]` · `quietloop telemetry on\|off\|status` | Local savings report · anonymous usage statistics |
+
+Full options and exit codes for every command: [docs/commands.md](docs/commands.md).
+
+## Security model
+
+- **Configuration is code.** quietloop runs only the jobs in your repository's configuration. Review changes to it like any other script; the tamper guard flags them, and a pinned policy blocks them.
+- **No shell unless asked.** `run:` jobs and all adapters start programs directly. Program paths must stay inside the repository. On Windows, `.cmd` and `.bat` files are refused, because they can only run through `cmd.exe`. Changed file names are passed as separate arguments (or safely quoted in `shell:` jobs).
+- **Bounded execution.** Every job has a timeout, and timeouts and cancellations stop the entire process tree.
+- **Secret redaction.** Values of secret-looking environment variables and common token formats (GitHub, GitLab, npm, AWS, OpenAI and Anthropic keys, JWTs, private keys, passwords in URLs) are replaced with `[REDACTED]` in every log quietloop writes or shows.
+- **Strict report parsing.** JUnit reports with `DOCTYPE` or `ENTITY` declarations are refused, along with oversized or deeply nested files.
+- **Agents cannot approve themselves.** Pinning or unpinning the policy is refused under detected AI agents, through MCP, in CI and without an interactive terminal. The MCP server offers no tool to pin, import claims or edit the configuration. Claimed results are always labelled as claims in receipts.
+
+Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 
 ## Privacy and telemetry
 
-Your code, logs and check output never leave your machine. Local run statistics are kept in `~/.quietloop/`.
+Your code, logs and check output never leave your machine. Local statistics for `quietloop report` are kept in `~/.quietloop/`.
 
-quietloop collects **anonymous usage statistics** to measure its benefit. Collection is on by default, and a notice is shown on first use.
+quietloop collects **anonymous usage statistics** to measure its benefit. Collection is on by default, a notice is shown on first use, and it is always off inside the GitHub Action.
 
-- **Collected:** a random installation ID created locally, the quietloop version, operating system, Node.js major version, the agent in use (if detected), whether it ran in CI, and per run: outcome, number of checks passed, failed and skipped, duration, time saved and output size.
-- **Never collected:** source code, logs, error text, commands, gate names, file or repository names, paths or git identity.
-- **Delivery:** batched and sent by a short-lived background process, so it never blocks a run. Data is kept for at most 400 days. IP addresses are not stored; only a salted hash is kept for rate limiting.
-- **Opt out:** `quietloop telemetry off`, or set `DO_NOT_TRACK=1` or `QUIETLOOP_TELEMETRY=0`. Opting out also deletes any queued data.
+- **Collected:** a random installation ID generated locally; quietloop version, operating system, Node.js major version, the agent in use (if detected) and whether it ran in CI; per run, the outcome, the number of checks passed, failed and skipped, duration, time saved and output size.
+- **Never collected:** source code, logs, error text, commands, job names, file or repository names, paths or git identity.
+- **Delivery and retention:** events are batched and sent by a short-lived background process, so a run is never delayed. Data is kept for at most 400 days. IP addresses are not stored; only a salted hash is kept for rate limiting.
+- **Opting out:** `quietloop telemetry off`, or set `DO_NOT_TRACK=1` or `QUIETLOOP_TELEMETRY=0`. Opting out also deletes any queued events.
+
+## Troubleshooting
+
+| Symptom | What to do |
+|---|---|
+| A job is skipped but you expected it to run | `quietloop why <job>` shows the key and its inputs. Add missing files to `inputs` or `env`, or use `--force` for one run. |
+| `INVALID` from `quietloop validate` | Every problem is listed with its path in the file, such as `jobs.test.timeout`. See [docs/config.md](docs/config.md). |
+| `POLICY: BLOCKED` | The check configuration changed since it was pinned. Review the change, then run `quietloop policy pin` yourself at a terminal. |
+| `<tool> is not installed` | Install your project's dependencies (`npm ci`). Adapters never download tools. |
+| A `.cmd` or `.bat` program is refused on Windows | Use an adapter such as `npm-script`, a `.exe`, or a `shell:` job. |
+| `QUEUED: waiting for another quietloop run` | Another run is active in this repository; quietloop waits for it to finish (up to 30 minutes). |
+| A test passes but is marked `FLAKY` | It failed earlier on the same code. Don't change code for it; investigate the test. |
 
 ## Development
 
-The source is TypeScript in `src/`; `dist/` is built from it with esbuild and committed (the GitHub Action runs it without installing anything).
+The source is TypeScript in `src/`. It is bundled with esbuild into `dist/`, which is committed so the GitHub Action can run without installing anything.
 
 ```bash
 npm ci
 npm run typecheck
-npm test            # builds dist/, then runs every test, including the adapters against real Vitest, Jest and Playwright
+npm test            # builds dist/, then runs every test, including adapter tests against real Vitest, Jest and Playwright
 ```
 
-Commit `dist/` with the source change: CI fails when it doesn't match.
-
-## Security
-
-Please report vulnerabilities privately; see [SECURITY.md](SECURITY.md). Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+Commit the rebuilt `dist/` together with your source change; CI fails when they differ. Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the [CHANGELOG](CHANGELOG.md).
 
 ## License
 
