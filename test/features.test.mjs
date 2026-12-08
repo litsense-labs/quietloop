@@ -7,7 +7,7 @@ import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, rmSync, existsSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { extractErrors, matcher, quoteFileFor } from "../src/gate.mjs";
+import { extractErrors, matcher, quoteFileFor } from "../dist/gate.js";
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "quietloop.mjs");
 const HOME = mkdtempSync(path.join(tmpdir(), "ql-feat-home-"));

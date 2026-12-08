@@ -1,0 +1,36 @@
+# A Python project managed with uv. No shell anywhere: every job is a program and its arguments.
+version: 1
+project:
+  name: python-service
+defaults:
+  timeout: 10m
+  inputs: ["**", "!**/*.md", "!docs/**"]
+jobs:
+  lint:
+    run: [uv, run, ruff, check, .]
+    changed:
+      run: [uv, run, ruff, check, "{files}"]
+      match: ["**/*.py"]
+  format:
+    run: [uv, run, ruff, format, --check, .]
+  types:
+    run: [uv, run, mypy, src]
+  test:
+    adapter: junit
+    with:
+      run: [uv, run, pytest, -q, tests/unit, --junitxml=.claude/state/pytest-unit.xml]
+      report: .claude/state/pytest-unit.xml
+  integration:
+    adapter: junit
+    with:
+      run: [uv, run, pytest, -q, tests/integration, --junitxml=.claude/state/pytest-integration.xml]
+      report: .claude/state/pytest-integration.xml
+    needs: [test]
+    retries: 1
+    timeout: 30m
+workflows:
+  quick: [[lint, format, types, test]]
+  full: [[lint, format, types, test], integration]
+env: [.env]
+keyCommands:
+  - [uv, --version]

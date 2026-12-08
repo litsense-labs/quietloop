@@ -12,7 +12,7 @@ const NO_ADOPTION = { adoption: { quietloop: 0, raw: 0, transcripts: 0 } };
 let stats;
 beforeEach(async () => {
   process.env.QUIETLOOP_HOME = mkdtempSync(path.join(tmpdir(), "ql-stats-"));
-  stats = await import("../src/stats.mjs");
+  stats = await import("../dist/stats.js");
 });
 
 test("report totals tokens and time saved from gate events", () => {

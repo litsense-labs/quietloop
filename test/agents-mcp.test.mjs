@@ -6,8 +6,8 @@ import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync, existsSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { withRules, writeAgentRules, AGENT_RULES } from "../src/agents.mjs";
-import { cliArgs, handle, TOOLS } from "../src/mcp.mjs";
+import { withRules, writeAgentRules, AGENT_RULES } from "../dist/agents.js";
+import { cliArgs, handle, TOOLS } from "../dist/mcp.js";
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "quietloop.mjs");
 const tmp = () => mkdtempSync(path.join(tmpdir(), "ql-agents-"));

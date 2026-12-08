@@ -1,0 +1,932 @@
+// quietloop 0.9.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+import { createRequire as __qlCreateRequire } from "node:module";
+const require = __qlCreateRequire(import.meta.url);
+import {
+  Journal,
+  acquireLock,
+  markInterrupted
+} from "./chunk-CPYIKZAY.js";
+import {
+  pinStatus,
+  workflowFingerprint
+} from "./chunk-YGCMOR3L.js";
+import {
+  flushInBackground,
+  track
+} from "./chunk-OGLTZ7T5.js";
+import {
+  maybeWeeklyReport,
+  record
+} from "./chunk-U3N5PP2S.js";
+import {
+  loadProject
+} from "./chunk-HUX55JOY.js";
+import {
+  adapterOptions,
+  getAdapter
+} from "./chunk-UMP2OK37.js";
+import {
+  runGraph
+} from "./chunk-GKS3ZY5X.js";
+import {
+  ExecError,
+  redact,
+  resolveProgram,
+  runProcess
+} from "./chunk-FRVKSWLW.js";
+
+// src/guard.ts
+import { execFileSync } from "node:child_process";
+import { createHash as createHash2 } from "node:crypto";
+
+// src/gate.ts
+import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import path from "node:path";
+var DEFAULT_MAX_LINES = 40;
+var TAIL_LINES = 25;
+var sha1 = (s) => createHash("sha1").update(s).digest("hex");
+function git(args, opts = {}) {
+  const r = spawnSync("git", args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, cwd: opts.cwd, env: opts.env });
+  if (r.status !== 0 && !opts.allowFail) throw new Error(`git ${args.join(" ")} failed: ${(r.stderr || "").trim()}`);
+  return r.stdout ?? "";
+}
+function repoRoot(cwd) {
+  return git(["rev-parse", "--show-toplevel"], cwd ? { cwd } : {}).trim();
+}
+function snapshot(root) {
+  const tmpIndex = path.join(tmpdir(), `quietloop-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.index`);
+  const realIndex = path.resolve(root, git(["rev-parse", "--git-path", "index"], { cwd: root }).trim());
+  try {
+    if (existsSync(realIndex)) {
+      copyFileSync(realIndex, tmpIndex);
+      const t = new Date(statSync(realIndex).mtimeMs - 2e3);
+      utimesSync(tmpIndex, t, t);
+    }
+    const env = { ...process.env, GIT_INDEX_FILE: tmpIndex };
+    git(["add", "-A"], { cwd: root, env });
+    const tree = git(["write-tree"], { cwd: root, env }).trim();
+    const files = /* @__PURE__ */ new Map();
+    for (const entry of git(["ls-files", "-s", "-z"], { cwd: root, env }).split("\0")) {
+      const tab = entry.indexOf("	");
+      if (tab < 0) continue;
+      files.set(entry.slice(tab + 1), entry.slice(0, tab).split(" ")[1]);
+    }
+    return { tree, files };
+  } finally {
+    rmSync(tmpIndex, { force: true });
+  }
+}
+function treeHash(root) {
+  return snapshot(root).tree;
+}
+function expandBraces(glob) {
+  const m = /\{([^{}]*)\}/.exec(glob);
+  if (!m) return [glob];
+  return m[1].split(",").flatMap((alt) => expandBraces(glob.slice(0, m.index) + alt + glob.slice(m.index + m[0].length)));
+}
+function globToRegExp(glob) {
+  let re = "";
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === "*" && glob[i + 1] === "*") {
+      if (glob[i + 2] === "/") {
+        re += "(?:.*/)?";
+        i += 2;
+      } else {
+        re += ".*";
+        i += 1;
+      }
+    } else if (c === "*") re += "[^/]*";
+    else if (c === "?") re += "[^/]";
+    else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${re}$`);
+}
+function matcher(globs) {
+  const list = globs?.length ? globs : ["**"];
+  const inc = list.filter((g) => !g.startsWith("!")).flatMap(expandBraces).map(globToRegExp);
+  const exc = list.filter((g) => g.startsWith("!")).map((g) => g.slice(1)).flatMap(expandBraces).map(globToRegExp);
+  const includes = inc.length ? inc : [/^.*$/];
+  return (p) => includes.some((re) => re.test(p)) && !exc.some((re) => re.test(p));
+}
+var ERROR_PATTERNS = [
+  /error TS\d+/,
+  // tsc
+  /^\s*\d+:\d+\s+error\b/,
+  // eslint
+  /^\S.*\.(?:[cm]?[jt]sx?|py)$/,
+  // eslint file header line (kept only if followed by errors; filtered below)
+  /\bFAIL\b/,
+  /[×✗]/,
+  /AssertionError/,
+  /Error:/,
+  /expected .* to /i,
+  // vitest / node
+  /^FAILED\b/,
+  /^E\s{2,}/,
+  /^ERROR\b/,
+  // pytest / ruff / mypy
+  /: error:/,
+  // mypy
+  /would be reformatted|^\s*--> \S/,
+  // ruff format / ruff check locations
+  /Type error|Failed to compile|Module not found/
+  // next build
+];
+var NOISE = [/^\s+at\s/, /^\s*❯\s.*node_modules/, /node:internal\//];
+var stripAnsi = (s) => s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
+var TSC_LINE = /^(.+?)\((\d+),(\d+)\): (error TS\d+: .*)$/;
+var COLON_LINE = /^(.+?\.(?:[cm]?[jt]sx?|py)):(\d+):(\d+): (.*)$/;
+function groupByFile(lines) {
+  const out = [];
+  let current = null;
+  let files = 0;
+  for (const line of lines) {
+    const m = TSC_LINE.exec(line) ?? COLON_LINE.exec(line);
+    if (!m) {
+      current = null;
+      out.push(line);
+      continue;
+    }
+    if (m[1] !== current) {
+      current = m[1];
+      files++;
+      out.push(m[1]);
+    }
+    out.push(`  ${m[2]}:${m[3]} ${m[4]}`);
+  }
+  return { lines: out, files };
+}
+function extractErrors(log, maxLines = DEFAULT_MAX_LINES) {
+  const lines = stripAnsi(log).split(/\r?\n/);
+  const picked = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.trim() || NOISE.some((n) => n.test(line))) continue;
+    const isHeader = ERROR_PATTERNS[2].test(line);
+    if (isHeader) {
+      if (!/^\s*\d+:\d+\s+error\b/.test(lines[i + 1] ?? "")) continue;
+    } else if (!ERROR_PATTERNS.some((p, idx) => idx !== 2 && p.test(line))) continue;
+    const key = line.trim();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    picked.push(line.length > 300 ? line.slice(0, 300) + " \u2026" : line);
+  }
+  if (picked.length === 0) {
+    const tail = lines.filter((l) => l.trim()).slice(-TAIL_LINES);
+    return { lines: tail, total: tail.length, fromTail: true, files: 0 };
+  }
+  const grouped = groupByFile(picked);
+  return { lines: grouped.lines.slice(0, maxLines), total: picked.length, fromTail: false, files: grouped.files, cut: grouped.lines.length > maxLines };
+}
+function formatFailures(parsed, maxLines = DEFAULT_MAX_LINES) {
+  const out = parsed.problems.map((p) => `! ${p}`);
+  const byFile = /* @__PURE__ */ new Map();
+  for (const f of parsed.failures) byFile.set(f.file ?? "", [...byFile.get(f.file ?? "") ?? [], f]);
+  for (const [file, list] of byFile) {
+    if (file) out.push(file);
+    for (const f of list) {
+      const text = `${file ? "  " : ""}${f.line ? `${f.line} ` : ""}${f.title}${f.message ? `: ${f.message}` : ""}`;
+      out.push(text.length > 300 ? text.slice(0, 300) + " \u2026" : text);
+    }
+  }
+  const t = parsed.tests;
+  const files = [...byFile.keys()].filter(Boolean).length;
+  const what = t ? `${parsed.failures.length} failed test(s) of ${t.total}` : `${parsed.failures.length} error(s)`;
+  const label = `${parsed.failures.length ? `${what}${files ? ` in ${files} file(s)` : ""}` : ""}${parsed.failures.length && parsed.problems.length ? "; " : ""}${parsed.problems.join("; ")}`;
+  return { lines: out.slice(0, maxLines), total: out.length, fromTail: false, files, cut: out.length > maxLines, label };
+}
+function stateDir(root) {
+  const dir = path.join(root, ".claude", "state");
+  mkdirSync(path.join(dir, "logs"), { recursive: true });
+  return dir;
+}
+function loadState(root) {
+  const f = path.join(stateDir(root), "gates.json");
+  try {
+    const s = JSON.parse(readFileSync(f, "utf8"));
+    return { passed: {}, failed: {}, last: {}, ...s };
+  } catch {
+    return { passed: {}, failed: {}, last: {}, reviewed: null };
+  }
+}
+function saveState(root, state) {
+  writeFileSync(path.join(stateDir(root), "gates.json"), JSON.stringify(state, null, 2));
+}
+function fileHash(root, rel) {
+  const p = path.join(root, rel);
+  return existsSync(p) ? sha1(readFileSync(p)) : "missing";
+}
+var keyCommandCache = /* @__PURE__ */ new Map();
+function keyCommandOutput(root, cmd) {
+  const id = typeof cmd === "string" ? cmd : JSON.stringify(cmd);
+  if (!keyCommandCache.has(id)) {
+    let r;
+    if (typeof cmd === "string") r = spawnSync(cmd, { cwd: root, shell: true, encoding: "utf8" });
+    else {
+      try {
+        const argv = resolveProgram(cmd, root, root);
+        r = spawnSync(argv[0], argv.slice(1), { cwd: root, encoding: "utf8", windowsHide: true });
+      } catch (e) {
+        r = { status: null, stdout: e.message };
+      }
+    }
+    keyCommandCache.set(id, `${r.status}:${(r.stdout ?? "").trim()}`);
+  }
+  return keyCommandCache.get(id);
+}
+function keyParts(root, project, job, snap, command, tool) {
+  const match = matcher(job.inputs);
+  const inputs = [...snap.files].filter(([p]) => match(p)).sort(([a], [b]) => a < b ? -1 : 1);
+  const envFiles = [...project.env, ...job.env];
+  return {
+    command,
+    runtime: `node ${process.version}`,
+    inputs: { globs: job.inputs ?? ["**"], files: inputs.length, hash: sha1(inputs.map(([p, h]) => `${p} ${h}`).join("\n")).slice(0, 12) },
+    env: envFiles.map((f) => ({ file: f, hash: fileHash(root, f).slice(0, 12) })),
+    keyCommands: project.keyCommands.map((c) => ({ command: c, output: keyCommandOutput(root, c) })),
+    // Absent for jobs without them, so keys made by earlier versions stay valid.
+    ...tool ? { tool } : {},
+    ...job.cwd ? { cwd: job.cwd } : {}
+  };
+}
+var keyOf = (parts) => sha1(JSON.stringify(parts)).slice(0, 16);
+var jobCwd = (root, job) => job.cwd ? path.join(root, job.cwd) : root;
+function describeJob(root, job, changed = false) {
+  const e = job.exec;
+  if (e.kind === "shell") return { command: e.command, tool: null, adapter: null, options: null };
+  if (e.kind === "argv") return { command: JSON.stringify(e.argv), tool: null, adapter: null, options: null };
+  const adapter = getAdapter(e.adapter);
+  const options = adapterOptions(e.adapter, e.with);
+  const v = adapter.version(root, jobCwd(root, job), options);
+  return { command: `${e.adapter}: ${adapter.describe(options, changed)}`, tool: v ? `${adapter.name}@${v}` : null, adapter, options };
+}
+function jobKey(root, project, job, snap) {
+  const d = describeJob(root, job);
+  return { key: keyOf(keyParts(root, project, job, snap, d.command, d.tool)), command: d.command, tool: d.tool };
+}
+function changedFiles(root) {
+  const tracked = git(["diff", "--name-only", "-z", "HEAD"], { cwd: root, allowFail: true }).split("\0").filter(Boolean);
+  const untracked = git(["ls-files", "-z", "--others", "--exclude-standard"], { cwd: root }).split("\0").filter(Boolean);
+  return [.../* @__PURE__ */ new Set([...tracked, ...untracked])].filter((f) => existsSync(path.join(root, f)));
+}
+function quoteFileFor(f, platform = process.platform) {
+  if (/[\x00-\x1f\x7f]/.test(f)) return null;
+  if (platform === "win32") return /[%!"]/.test(f) ? null : `"${f}"`;
+  return `'${f.replace(/'/g, "'\\''")}'`;
+}
+function parseArgs(args) {
+  const opts = { force: false, changed: false, json: false, maxLines: DEFAULT_MAX_LINES, targets: [] };
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--force") opts.force = true;
+    else if (a === "--changed") opts.changed = true;
+    else if (a === "--json") opts.json = true;
+    else if (a === "--max-lines") {
+      const n = Number(args[++i]);
+      if (!Number.isInteger(n) || n < 1 || n > 1e3) throw new Error("--max-lines must be a whole number from 1 to 1000");
+      opts.maxLines = n;
+    } else if (a.startsWith("--")) throw new Error(`Unknown option ${a}`);
+    else opts.targets.push(a);
+  }
+  if (!opts.targets.length) opts.targets = ["quick"];
+  return opts;
+}
+function planSteps(project, targets) {
+  const steps = [];
+  for (const t of targets) {
+    if ((t === "quick" || t === "full") && !Object.hasOwn(project.workflows, t) && !Object.hasOwn(project.jobs, t)) steps.push(...Object.keys(project.jobs).map((n) => [n]));
+    else if (Object.hasOwn(project.workflows, t)) steps.push(...project.workflows[t].steps.map((s) => [...s]));
+    else if (Object.hasOwn(project.jobs, t)) steps.push([t]);
+    else throw new Error(`Unknown job or workflow: ${t}. Jobs: ${Object.keys(project.jobs).join(", ")}; workflows: ${Object.keys(project.workflows).join(", ") || "(none)"}`);
+  }
+  return steps;
+}
+function planJob(root, project, job, snap, changed) {
+  const name = job.name;
+  const full = describeJob(root, job);
+  const fullParts = keyParts(root, project, job, snap, full.command, full.tool);
+  const fullKey = keyOf(fullParts);
+  const e = job.exec;
+  const fullRun = e.kind === "shell" ? { shell: e.command } : e.kind === "argv" ? { argv: e.argv } : { adapter: full.adapter, options: full.options };
+  const asFull = { job, slot: name, key: fullKey, fullKey, run: fullRun, command: full.command, tool: full.tool };
+  if (!changed || !job.changed) return asFull;
+  const c = job.changed;
+  const match = matcher(c.match ?? full.adapter?.defaultMatch ?? job.inputs);
+  const files = changed.filter(match);
+  if (!files.length) return { ...asFull, slot: `${name}@changed`, key: void 0, noChanges: true };
+  const changedKey = (command) => keyOf({ ...fullParts, command, mode: "changed" });
+  if (c.kind === "shell") {
+    const quoted = files.map((f) => quoteFileFor(f));
+    const unsafe = quoted.filter((q) => q === null).length;
+    if (unsafe) return { ...asFull, unsafeNames: unsafe };
+    const cmd = c.command.replace("{files}", quoted.join(" "));
+    return { job, slot: `${name}@changed`, key: changedKey(cmd), fullKey, run: { shell: cmd }, files: files.length, command: cmd, tool: full.tool };
+  }
+  if (c.kind === "argv") {
+    const argv = c.argv.flatMap((a) => a === "{files}" ? files.map((f) => `./${f}`) : [a]);
+    return { job, slot: `${name}@changed`, key: changedKey(JSON.stringify(argv)), fullKey, run: { argv }, files: files.length, command: JSON.stringify(argv), tool: full.tool };
+  }
+  const d = describeJob(root, job, true);
+  return { job, slot: `${name}@changed`, key: changedKey(`${d.command} ${JSON.stringify(files)}`), fullKey, run: { adapter: full.adapter, options: full.options, files }, files: files.length, command: d.command, tool: full.tool };
+}
+async function execJob(root, plan, signal, logName) {
+  const job = plan.job;
+  const cwd = jobCwd(root, job);
+  const logPath = path.join(stateDir(root), "logs", `${logName.replace(/[^\w.@-]/g, "_")}.log`);
+  const base = { cwd, timeoutMs: job.timeoutMs, signal, logPath };
+  const r = plan.run;
+  const cannot = (message) => {
+    writeFileSync(logPath, `quietloop: ${message}
+`);
+    return { result: null, parsed: null, ok: false, error: message };
+  };
+  if ("shell" in r) {
+    const result2 = await runProcess({ ...base, shell: r.shell });
+    return { result: result2, parsed: null, ok: result2.ok };
+  }
+  if ("argv" in r) {
+    let argv;
+    try {
+      argv = resolveProgram(r.argv, root, cwd);
+    } catch (e) {
+      if (e instanceof ExecError) return cannot(e.message);
+      throw e;
+    }
+    const result2 = await runProcess({ ...base, argv });
+    return { result: result2, parsed: null, ok: result2.ok };
+  }
+  const ctx = { root, cwd, job: job.name, reportDir: path.join(stateDir(root), "reports", job.name.replace(/[^\w.@-]/g, "_")), files: r.files };
+  const problems = r.adapter.check(root, cwd, r.options);
+  if (problems.length) return cannot(problems.join("; "));
+  let p;
+  try {
+    p = r.adapter.plan(ctx, r.options);
+  } catch (e) {
+    return cannot(e.message);
+  }
+  const result = await runProcess({ ...base, argv: p.argv, env: p.env });
+  if (result.cancelled || result.timedOut || result.spawnError) return { result, parsed: null, ok: false };
+  const parsed = r.adapter.parse(ctx, r.options, { code: result.code, log: result.log, startedAt: result.startedAt });
+  parsed.failures = parsed.failures.map((f) => ({ ...f, title: redact(f.title), message: f.message === void 0 ? void 0 : redact(f.message) }));
+  return { result, parsed, ok: result.ok && parsed.problems.length === 0 };
+}
+async function check(root, opts, out = (l) => console.log(l)) {
+  const project = loadProject(root);
+  const steps = planSteps(project, opts.targets);
+  const inRun = /* @__PURE__ */ new Set();
+  const addNeeds = (n) => {
+    if (inRun.has(n)) return;
+    inRun.add(n);
+    project.jobs[n].needs.forEach(addNeeds);
+  };
+  steps.flat().forEach(addNeeds);
+  const listed = steps.flat();
+  const names = [...listed, ...[...inRun].filter((n) => !listed.includes(n))];
+  const shown = { total: 0 };
+  const say = (line) => {
+    if (!opts.json) out(line);
+    shown.total += line.length + 1;
+  };
+  const sDir = stateDir(root);
+  const interrupted = markInterrupted(sDir);
+  if (interrupted.length) say(`NOTE: ${interrupted.length} earlier run(s) ended without finishing (INTERRUPTED): quietloop status ${interrupted[0]}`);
+  const release = await acquireLock(sDir, (pid) => say(`QUEUED: waiting for another quietloop run in this repo (pid ${pid})`));
+  try {
+    return await runChecks(root, project, opts, steps, names, say, out, shown);
+  } finally {
+    release();
+  }
+}
+async function runChecks(root, project, opts, steps, names, say, out, shown) {
+  maybeWeeklyReport();
+  const snap = snapshot(root);
+  const state = loadState(root);
+  const repo = path.basename(root);
+  const mode = opts.changed ? "changed" : "full";
+  const profile = opts.targets.join("+");
+  const policy = pinStatus(root, project);
+  const journal = new Journal(stateDir(root), { workflow: profile, mode, tree: snap.tree, config: project.sha256, policy: policy.fingerprint });
+  say(`GATES ${profile}${opts.changed ? " --changed" : ""} @ tree ${snap.tree.slice(0, 8)} (${repo})`);
+  const jsonBase = { tree: snap.tree, profile, mode, policy: { state: policy.state, fingerprint: policy.fingerprint, expected: policy.expected } };
+  if (policy.state === "mismatch") {
+    say(`POLICY: BLOCKED. The check config (jobs, commands, workflows, guard) is not the one that was pinned: pinned ${policy.expected.slice(0, 12)}, now ${policy.fingerprint.slice(0, 12)}.`);
+    say(policy.source === "env" ? "A person must review the config change and update QUIETLOOP_POLICY_SHA256 (quietloop policy shows the new value)." : "A person must review the config change, then run in a terminal: quietloop policy pin");
+    say("RESULT: FAIL (policy)");
+    journal.write({ type: "run-end", state: "BLOCKED", note: "check policy does not match the pin" });
+    const json2 = { result: "fail", run: { id: journal.id, state: "BLOCKED" }, gates: [], notRun: names, tamper: [], ...jsonBase };
+    if (opts.json) out(JSON.stringify(json2, null, 2));
+    return { ok: false, json: json2 };
+  }
+  const changed = opts.changed ? changedFiles(root) : null;
+  const pad = Math.max(...names.map((n) => n.length));
+  const tot = { pass: 0, fail: 0, skip: 0, secsRun: 0, secsSaved: 0, rawChars: 0 };
+  const results = [];
+  let gateShown = 0;
+  const plans = new Map(names.map((n) => [n, planJob(root, project, project.jobs[n], snap, changed)]));
+  const finishGate = (name, outcome, extra = {}) => {
+    const { logChars, savedSecs, savedChars, shownChars, ...rest } = extra;
+    results.push({ name, outcome, ...rest });
+    if (outcome !== "cancelled") tot[outcome === "flaky" ? "pass" : outcome]++;
+    gateShown += shownChars ?? 0;
+    record({ kind: "gate", repo, gate: name, mode, outcome: outcome === "flaky" ? "pass" : outcome, flaky: outcome === "flaky" || void 0, secs: extra.secs, logChars, savedSecs, savedChars, shownChars });
+  };
+  const failures = [];
+  const deps = new Map(names.map((n) => [n, new Set(project.jobs[n].needs)]));
+  for (let i = 1; i < steps.length; i++) for (const n of steps[i]) for (const prev of steps[i - 1]) if (prev !== n) deps.get(n).add(prev);
+  const runJob = async (name, attempt, signal) => {
+    const plan = plans.get(name);
+    const job = plan.job;
+    const last = state.last[name] ?? { secs: 0, logChars: 0 };
+    const cachedFull = !opts.force && state.passed[name] === plan.fullKey;
+    const cachedSlot = !opts.force && plan.key !== void 0 && state.passed[plan.slot] === plan.key;
+    if (attempt === 1 && (cachedFull || cachedSlot || plan.noChanges)) {
+      const why2 = cachedFull || cachedSlot ? "passed on this exact code" : "no related changes";
+      const line2 = `  ${name.padEnd(pad)}  SKIP (${why2})`;
+      say(line2);
+      tot.secsSaved += last.secs;
+      tot.rawChars += last.logChars;
+      finishGate(name, "skip", { reason: why2, savedSecs: last.secs, savedChars: last.logChars, shownChars: line2.length + 1, optional: job.optional || void 0, state: "SUCCEEDED" });
+      journal.write({ type: "job-result", job: name, cached: true, reason: why2 });
+      return { status: "succeeded", detail: why2 };
+    }
+    const logName = plan.slot.replace("@", "-");
+    const x = await execJob(root, plan, signal, logName);
+    const r = x.result;
+    const secs = r?.secs ?? 0;
+    const logChars = r?.log.length ?? 0;
+    const rel = path.relative(root, r?.logPath ?? path.join(stateDir(root), "logs", `${logName}.log`)).replace(/\\/g, "/");
+    tot.secsRun += secs;
+    tot.rawChars += logChars;
+    if (!plan.slot.includes("@") && r) state.last[name] = { secs, logChars };
+    const scope = plan.files ? ` on ${plan.files} changed file(s)` : plan.unsafeNames ? ` (${plan.unsafeNames} changed file name(s) can't be passed to the shell safely: ran the full gate)` : "";
+    const tests = x.parsed?.tests;
+    const testsNote = tests ? `, ${tests.passed} of ${tests.total} test(s) passed` : "";
+    if (r?.cancelled) {
+      const line2 = `  ${name.padEnd(pad)}  CANCELLED after ${secs}s`;
+      say(line2);
+      finishGate(name, "cancelled", { secs, logChars, shownChars: line2.length + 1, state: "CANCELLED" });
+      journal.write({ type: "job-result", job: name, secs, log: rel });
+      return { status: "cancelled" };
+    }
+    if (x.ok && plan.key) {
+      state.passed[plan.slot] = plan.key;
+      const flaky = state.failed[plan.slot] === plan.key || attempt > 1;
+      if (!plan.slot.includes("@")) (state.proof ??= {})[name] = { key: plan.key, at: (/* @__PURE__ */ new Date()).toISOString(), secs, flaky: flaky || void 0, cmd: plan.command, exit: r.code, output: r.output, tests, tool: plan.tool };
+      delete state.failed[plan.slot];
+      saveState(root, state);
+      const flakyNote = attempt > 1 ? `  FLAKY: it failed on attempt ${attempt - 1} of this run and passed on a retry; don't change code for it` : "  FLAKY: it failed on this same code before; don't change code for it";
+      const line2 = `  ${name.padEnd(pad)}  PASS ${secs}s${scope}${testsNote}${flaky ? flakyNote : ""}`;
+      say(line2);
+      finishGate(name, flaky ? "flaky" : "pass", { secs, logChars, shownChars: line2.length + 1, tests, optional: job.optional || void 0, attempts: attempt, state: "SUCCEEDED" });
+      journal.write({ type: "job-result", job: name, secs, tests, log: rel, optional: job.optional });
+      return { status: "succeeded" };
+    }
+    if (plan.key) {
+      delete state.passed[plan.slot];
+      state.failed[plan.slot] = plan.key;
+    }
+    saveState(root, state);
+    if (attempt <= job.retries && !r?.timedOut && !x.error) {
+      const line2 = `  ${name.padEnd(pad)}  RETRY after a failure (attempt ${attempt} of ${job.retries + 1})`;
+      say(line2);
+      gateShown += line2.length + 1;
+      return { status: "failed", detail: "retrying", retryable: true };
+    }
+    const how = x.error ? `could not run: ${x.error}` : r?.timedOut ? `timed out after ${Math.round(job.timeoutMs / 1e3)}s` : `exit ${r?.code}`;
+    const line = `  ${name.padEnd(pad)}  FAIL ${secs}s${scope}${testsNote} (${how})${job.optional ? " (optional)" : ""} full log: ${rel}`;
+    say(line);
+    let e;
+    let label;
+    if (x.parsed && (x.parsed.failures.length || x.parsed.problems.length)) {
+      const f = formatFailures(x.parsed, opts.maxLines);
+      e = f;
+      label = f.label;
+    } else e = extractErrors(r ? r.log : `quietloop: ${x.error ?? "the job did not run"}`, opts.maxLines);
+    failures.push({ name, e, label, line, secs, logChars, rel, optional: job.optional, tests, attempts: attempt });
+    journal.write({ type: "job-result", job: name, secs, tests, log: rel, optional: job.optional, failures: e.lines.slice(0, 20) });
+    return { status: "failed", detail: how, retryable: false };
+  };
+  const engineJobs = names.map((name) => ({
+    name,
+    deps: [...deps.get(name)],
+    retries: project.jobs[name].retries,
+    optional: project.jobs[name].optional,
+    run: (attempt, signal) => runJob(name, attempt, signal)
+  }));
+  const workflow = opts.targets.length === 1 ? project.workflows[opts.targets[0]] : void 0;
+  const run = await runGraph(engineJobs, {
+    concurrency: workflow?.concurrency ?? null,
+    failFast: true,
+    signal: opts.signal,
+    onEvent: (e) => journal.write(e.type === "job" ? { type: "job", job: e.job, state: e.state, attempt: e.attempt, reason: e.reason } : { type: "run-state", state: e.state })
+  });
+  saveState(root, state);
+  for (const f of failures) {
+    let shownChars = f.line.length + 1;
+    const where = f.e.files ? ` in ${f.e.files} file(s)` : "";
+    const label = f.label ?? (f.e.fromTail ? `last ${f.e.lines.length} lines` : `${f.e.total} error line(s)${where}`);
+    const head = `--- ${f.name}: ${label}${f.e.cut ? `, first ${opts.maxLines} lines shown` : ""} ---`;
+    say(head);
+    shownChars += head.length + 1;
+    for (const l of f.e.lines) {
+      say(l);
+      shownChars += l.length + 1;
+    }
+    finishGate(f.name, "fail", { secs: f.secs, logChars: f.logChars, shownChars, log: f.rel, errors: f.e.lines, tests: f.tests, optional: f.optional || void 0, attempts: f.attempts, state: "FAILED" });
+  }
+  const ran = new Set(results.map((r) => r.name));
+  const notRun = names.filter((n) => !ran.has(n));
+  if (notRun.length) say(`(not run: ${notRun.join(", ")})`);
+  let tamper = [];
+  try {
+    tamper = guard(root, project.guard);
+  } catch {
+    tamper = [];
+  }
+  if (tamper.length) {
+    say(`GUARD: ${tamper.length} possible test/check tampering finding(s) since HEAD${project.guard.block ? "" : " (warning)"}:`);
+    for (const f of tamper.slice(0, 10)) say(`  ${formatFinding(f)}`);
+    if (tamper.length > 10) say(`  ... ${tamper.length - 10} more: quietloop guard`);
+  }
+  const blockedByGuard = Boolean(project.guard.block && tamper.length);
+  const ok = run.state === "SUCCEEDED" && !blockedByGuard;
+  const result = ok ? "pass" : "fail";
+  const reasons = [
+    ...failures.filter((f) => !f.optional).map((f) => f.name),
+    ...run.state === "CANCELLED" ? ["cancelled"] : [],
+    ...blockedByGuard ? ["guard"] : []
+  ];
+  const optionalRed = failures.filter((f) => f.optional).map((f) => f.name);
+  say(ok ? `RESULT: PASS${optionalRed.length ? ` (optional job(s) failed: ${optionalRed.join(", ")})` : ""}` : `RESULT: FAIL (${reasons.join(", ") || run.state.toLowerCase()})`);
+  journal.write({ type: "run-end", state: run.state, ok, workflowFingerprint: workflowFingerprint(project, opts.targets) });
+  const json = {
+    result,
+    run: { id: journal.id, state: run.state },
+    ...jsonBase,
+    gates: names.filter((n) => ran.has(n)).map((n) => results.find((r) => r.name === n)).map(({ name, outcome, secs, reason, log, errors, tests, optional, attempts, state: st }) => ({ name, outcome, secs, reason, log, errors, tests, optional, attempts, state: st })),
+    notRun,
+    tamper: tamper.map(({ id, file, line, detail }) => ({ id, file, line, detail }))
+  };
+  if (opts.json) {
+    const text = JSON.stringify(json, null, 2);
+    out(text);
+    shown.total = text.length;
+  }
+  record({ kind: "run", repo, profile: json.profile, mode, forced: opts.force, result, shownChars: Math.max(0, shown.total - gateShown) });
+  track({ kind: "run", result, pass: tot.pass, fail: tot.fail, skip: tot.skip, secsRun: tot.secsRun, secsSaved: tot.secsSaved, rawChars: tot.rawChars, shownChars: shown.total });
+  flushInBackground();
+  return { ok, json };
+}
+async function runGates(root, args) {
+  let opts;
+  try {
+    opts = parseArgs(args);
+  } catch (e) {
+    console.error(e.message);
+    process.exit(2);
+  }
+  const ac = new AbortController();
+  const onInt = () => {
+    if (ac.signal.aborted) process.exit(130);
+    ac.abort();
+  };
+  process.on("SIGINT", onInt);
+  process.on("SIGTERM", onInt);
+  try {
+    const { ok, json } = await check(root, { ...opts, signal: ac.signal });
+    if (json.run.state === "CANCELLED") process.exit(130);
+    if (!ok) process.exit(1);
+  } catch (e) {
+    console.error(e.message);
+    process.exit(2);
+  } finally {
+    process.off("SIGINT", onInt);
+    process.off("SIGTERM", onInt);
+  }
+}
+function why(root, args) {
+  const project = loadProject(root);
+  const name = args[0];
+  if (!name || !Object.hasOwn(project.jobs, name)) {
+    console.error(`Use: quietloop why <job>. Jobs: ${Object.keys(project.jobs).join(", ")}`);
+    process.exit(2);
+  }
+  const job = project.jobs[name];
+  const snap = snapshot(root);
+  const d = describeJob(root, job);
+  const parts = keyParts(root, project, job, snap, d.command, d.tool);
+  const key = keyOf(parts);
+  const state = loadState(root);
+  console.log(`${name}: key ${key}`);
+  console.log(`  command:  ${parts.command}`);
+  if (parts.tool) console.log(`  tool:     ${parts.tool}`);
+  console.log(`  runtime:  ${parts.runtime}`);
+  console.log(`  inputs:   ${parts.inputs.files} file(s) matching ${JSON.stringify(parts.inputs.globs)} \u2192 ${parts.inputs.hash}`);
+  for (const e of parts.env) console.log(`  env file: ${e.file} \u2192 ${e.hash}`);
+  for (const k of parts.keyCommands) console.log(`  key cmd:  ${typeof k.command === "string" ? k.command : JSON.stringify(k.command)} \u2192 ${k.output.slice(0, 60)}`);
+  console.log(state.passed?.[name] === key ? "  status:   passed on these exact inputs, so it will be skipped" : "  status:   not passed on these inputs, so it will run");
+}
+var reviewEvent = (result) => ({ kind: "review", result, pass: 0, fail: 0, skip: 0, secsRun: 0, secsSaved: 0, rawChars: 0, shownChars: 0 });
+function reviewScope(root, args) {
+  const project = loadProject(root);
+  const bi = args.indexOf("--base");
+  const base = bi >= 0 ? git(["merge-base", args[bi + 1], "HEAD"], { cwd: root }).trim() : "HEAD";
+  const tracked = git(["diff", "--name-only", base], { cwd: root }).split(/\r?\n/).filter(Boolean);
+  const untracked = git(["ls-files", "--others", "--exclude-standard"], { cwd: root }).split(/\r?\n/).filter(Boolean);
+  const files = [.../* @__PURE__ */ new Set([...tracked, ...untracked])];
+  const tree = treeHash(root);
+  const state = loadState(root);
+  const reviewKey = `${tree}:${base}`;
+  const repo = path.basename(root);
+  maybeWeeklyReport();
+  if (files.length === 0) {
+    record({ kind: "review", repo, outcome: "nothing" });
+    track(reviewEvent("nothing"));
+    console.log("REVIEW: nothing changed");
+    return;
+  }
+  if (state.reviewed === reviewKey) {
+    record({ kind: "review", repo, outcome: "already" });
+    track(reviewEvent("already"));
+    console.log(`REVIEW: already done for this exact code (tree ${tree.slice(0, 8)})`);
+    return;
+  }
+  let diff = git(["diff", base], { cwd: root });
+  for (const f of untracked) {
+    diff += git(["diff", "--no-index", "--", "/dev/null", f], { cwd: root, allowFail: true });
+  }
+  const diffPath = path.join(stateDir(root), "review.diff");
+  writeFileSync(diffPath, diff);
+  const hits = project.reviewTriggers.length ? files.filter(matcher(project.reviewTriggers)) : [];
+  console.log(`REVIEW SCOPE vs ${bi >= 0 ? args[bi + 1] : "HEAD"}: ${files.length} file(s), ${diff.split("\n").length} diff lines -> ${path.relative(root, diffPath).replace(/\\/g, "/")}`);
+  for (const f of files) console.log(`  ${hits.includes(f) ? "!" : " "} ${f}`);
+  console.log(hits.length ? `REVIEW: NEEDED (${hits.length} risky file(s), marked !). Give the reviewer .claude/state/review.diff.` : "REVIEW: optional (no risky paths touched).");
+  record({ kind: "review", repo, outcome: hits.length ? "needed" : "optional", files: files.length });
+  track(reviewEvent(hits.length ? "needed" : "optional"));
+  state.pendingReview = reviewKey;
+  saveState(root, state);
+}
+function reviewDone(root) {
+  const state = loadState(root);
+  if (!state.pendingReview) {
+    console.log("Nothing to mark: run review-scope first.");
+    process.exit(1);
+  }
+  const tree = treeHash(root);
+  if (!state.pendingReview.startsWith(tree)) {
+    console.log("Code changed since review-scope: run review-scope again.");
+    process.exit(1);
+  }
+  state.reviewed = state.pendingReview;
+  delete state.pendingReview;
+  saveState(root, state);
+  console.log(`Marked reviewed (tree ${tree.slice(0, 8)}).`);
+}
+
+// src/guard.ts
+var DEFAULT_TEST_GLOBS = [
+  "**/*.{test,spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
+  "**/__tests__/**",
+  "**/test_*.py",
+  "**/*_test.py",
+  "**/*_test.go",
+  "**/*Test.{java,kt}",
+  "**/*{Test,Tests}.cs",
+  "test/**",
+  "tests/**",
+  "e2e/**",
+  "spec/**"
+];
+var CONFIG_FILE = /(^|\/)(tsconfig[^/]*\.json|jsconfig\.json|\.eslintrc[^/]*|eslint\.config\.[cm]?[jt]s|biome\.jsonc?|package\.json|pyproject\.toml|setup\.cfg|tox\.ini|\.flake8|ruff\.toml|mypy\.ini|(vitest|jest|playwright|vite)\.config\.[cm]?[jt]s|\.github\/workflows\/[^/]+\.ya?ml|\.gitlab-ci\.yml|Jenkinsfile|Makefile)$/;
+var GATES_FILE = /(^|\/)(\.claude\/gates\.json|quietloop\.ya?ml)$/;
+var ASSERT = /\b(expect|assert[A-Za-z]*|should)\s*[.(]|\bt\.(is|not|ok|notOk|equal|deepEqual|strictEqual|true|false|throws|match|snapshot)\s*\(|\bself\.assert\w*\s*\(|^\s*assert\b|\brequire\.\w+\s*\(t,|\bExpect\(/;
+var SKIP = /\b(it|test|describe|context|suite)\.(skip|only|todo|fixme)\s*\(|\b(xit|xdescribe|xtest|fit|fdescribe)\s*\(|@pytest\.mark\.(skip|skipif|xfail)\b|\bpytest\.skip\s*\(|@unittest\.skip|\bt\.Skip(Now|f)?\s*\(|@Disabled\b|@Ignore\b/;
+var SUPPRESS = /(\/\/|\/\*|\{\/\*)\s*(eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck|biome-ignore|istanbul ignore|c8 ignore|v8 ignore|nolint)|#\s*(noqa\b|type:\s*ignore|pyright:\s*ignore|pylint:\s*disable|pragma:\s*no cover)|#\[allow\(|@SuppressWarnings\s*\(/;
+var WEAKEN = [
+  /"(strict|noImplicitAny|strictNullChecks|noUnusedLocals|noUnusedParameters)"\s*:\s*false/,
+  /["'][\w@/-]+["']\s*:\s*\[?\s*["']?(off|0)["']?\s*[\],]?\s*,?\s*$/,
+  /continue-on-error\s*:\s*true/,
+  /\|\|\s*(true|exit 0|:)\b/,
+  /--passWithNoTests|--no-verify|-x\s+test|--exit-zero|--ignore-errors/,
+  /\bset\s+\+e\b/,
+  /fail_under\s*=\s*0\b|"?--cov-fail-under"?\s*[= ]\s*0\b/
+];
+var WEAK = [
+  /\.(toBeDefined|toBeTruthy|toBeFalsy|toHaveBeenCalled|toThrow|toThrowError)\s*\(\s*\)/,
+  /\.not\.\w+\s*\(/,
+  // a negated matcher rules out one value only
+  /\.toBeInstanceOf\s*\(|\bexpect\.(anything|any)\s*\(/,
+  /\.(?:to|should)\.(?:be\.)?(?:exist|ok|true)\b|\.(?:to|should)\.not\.(?:be\.)?(?:null|undefined|empty)\b/,
+  // chai
+  /(^|[^.\w])assert\s*\(|\bassert\.(ok|notEqual|notStrictEqual|notDeepEqual|notDeepStrictEqual|exists|isOk|isDefined|isNotNull|isTrue|isFalse)\s*\(/,
+  /\bt\.(truthy|falsy|true|false|pass|notThrows|not)\s*\(/,
+  // ava
+  /\bassert(True|False|IsNotNone|IsInstance|NotEqual|NotNull|DoesNotThrow)\s*\(/,
+  // unittest, JUnit
+  /\bassertThat\s*\(.*\b(notNullValue|anything|instanceOf|isA)\s*\(/,
+  // Hamcrest
+  /\b(assert|require)\.(NotNil|True|False|NotEmpty|NotZero|NoError|Error)f?\s*\(/,
+  // Go testify
+  /\bExpect\(.*\.(NotTo|ToNot|ShouldNot)\(\s*(BeNil|BeZero|BeEmpty)\s*\(|\bExpect\(.*\.(To|Should)\(\s*(BeTrue|BeFalse|Succeed|HaveOccurred)\s*\(/,
+  // Gomega
+  /\bAssert\.(NotNull|True|False|IsNotNull|IsTrue|IsFalse|NotEmpty|IsType|IsAssignableFrom)\s*\(/,
+  // xUnit, NUnit
+  /^\s*assert\s+(?!.*(==|[<>]|\bin\b|\bis None\b))\S/
+  // Python: assert of a bare value
+];
+var EXACT = [
+  /\.(toBe|toEqual|toStrictEqual|toMatchObject|toHaveLength|toHaveProperty|toContain|toContainEqual|toMatch|toBeCloseTo|toHaveBeenCalledWith|toHaveBeenLastCalledWith|toHaveBeenNthCalledWith|toHaveBeenCalledTimes|toThrow|toThrowError|toMatchSnapshot|toMatchInlineSnapshot|toBeNull|toBeUndefined|toBeNaN|toBeGreaterThan|toBeLessThan|toBeGreaterThanOrEqual|toBeLessThanOrEqual)\s*\(/,
+  /\.(?:to|should)\.(?:deep\.)?(?:equal|eql|include|members|have\.(?:length|lengthOf|property|members)|be\.(?:above|below|closeTo|within))\s*\(/,
+  // chai
+  /\bassert\.(equal|strictEqual|deepEqual|deepStrictEqual|match|throws|rejects|include|lengthOf|sameMembers)\s*\(/,
+  /\bt\.(is|deepEqual|like|regex|throws|throwsAsync|snapshot)\s*\(/,
+  // ava
+  /\bassert(Equal|Equals|DictEqual|ListEqual|CountEqual|AlmostEqual|Raises|RaisesRegex|Regex|In|IsNone|SetEqual|TupleEqual|SequenceEqual|ArrayEquals|IterableEquals|Throws|Same|That)\s*\(/,
+  // unittest, JUnit
+  /\b(assert|require)\.(Equal|EqualValues|Exactly|Len|Contains|ElementsMatch|JSONEq|ErrorIs|ErrorAs|EqualError|Nil|Zero|Empty|InDelta)f?\s*\(/,
+  // Go testify
+  /\bExpect\(.*\.(To|Should)\(\s*(Equal|BeEquivalentTo|HaveLen|ConsistOf|ContainElement|MatchError|BeNumerically)\s*\(/,
+  // Gomega
+  /\bAssert\.(Equal|StrictEqual|Equivalent|Same|Throws|ThrowsAsync|Contains|Null|Empty|AreEqual|AreSame|Single|That)\s*\(/,
+  // xUnit, NUnit
+  /^\s*assert\s+.*(==|[<>]|\bin\b|\bis None\b)/
+  // Python: assert of a comparison
+];
+var sha = (s) => createHash2("sha1").update(s).digest("hex").slice(0, 12);
+function git2(root, args, allowFail = false) {
+  try {
+    return execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+  } catch (e) {
+    if (allowFail) return e.stdout?.toString() ?? "";
+    throw e;
+  }
+}
+function parseDiff(text) {
+  const files = /* @__PURE__ */ new Map();
+  let cur = null;
+  let newLine = 0;
+  for (const raw of text.split(/\r?\n/)) {
+    if (raw.startsWith("diff --git ")) {
+      cur = null;
+      continue;
+    }
+    if (raw.startsWith("+++ ")) {
+      const p = raw.slice(4).replace(/^b\//, "");
+      if (p === "/dev/null") {
+        cur = null;
+        continue;
+      }
+      cur = files.get(p) ?? { added: [], removed: [] };
+      files.set(p, cur);
+      continue;
+    }
+    if (raw.startsWith("--- ")) continue;
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(raw);
+    if (hunk) {
+      newLine = Number(hunk[1]);
+      continue;
+    }
+    if (!cur) continue;
+    if (raw.startsWith("+")) cur.added.push({ text: raw.slice(1), line: newLine++ });
+    else if (raw.startsWith("-")) cur.removed.push({ text: raw.slice(1) });
+  }
+  return files;
+}
+var shape = (s) => s.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "S").replace(/\b\d+(\.\d+)?\b/g, "N").replace(/\b(true|false|null|undefined|None|True|False)\b/g, "L").replace(/\s+/g, "");
+var isComment = (s) => /^\s*(\/\/|#|\*|\/\*)/.test(s);
+function strength(s) {
+  if (isComment(s)) return null;
+  if (WEAK.some((re) => re.test(s))) return /==/.test(s) ? "exact" : "weak";
+  return EXACT.some((re) => re.test(s)) ? "exact" : null;
+}
+function analyze(files, deleted, isTest) {
+  const findings = [];
+  const add = (id, file, line, detail) => findings.push({ id, file, line, detail });
+  for (const f of deleted) if (isTest(f)) add("test-deleted", f, null, "test file deleted");
+  for (const [file, { added, removed }] of files) {
+    const test = isTest(file);
+    const count = (list, re) => list.filter((l) => re.test(l.text) && !isComment(l.text)).length;
+    if (test) {
+      const lost = count(removed, ASSERT) - count(added, ASSERT);
+      if (lost > 0) add("assert-removed", file, null, `${lost} assertion line(s) removed`);
+      const removedSkips = new Set(removed.filter((l) => SKIP.test(l.text)).map((l) => shape(l.text)));
+      for (const l of added) if (SKIP.test(l.text) && !removedSkips.has(shape(l.text))) add("test-skipped", file, l.line, l.text.trim().slice(0, 120));
+      const before = new Map(removed.filter((l) => ASSERT.test(l.text)).map((l) => [shape(l.text), l.text.trim()]));
+      for (const l of added) {
+        if (!ASSERT.test(l.text)) continue;
+        const was = before.get(shape(l.text));
+        if (was !== void 0 && was !== l.text.trim()) add("expected-changed", file, l.line, `${was.slice(0, 70)} -> ${l.text.trim().slice(0, 70)}`);
+      }
+      const of = (list, kind) => list.filter((l) => strength(l.text) === kind);
+      const exactOut = of(removed, "exact"), exactIn = of(added, "exact");
+      const weakOut = of(removed, "weak"), weakIn = of(added, "weak");
+      if (exactOut.length > exactIn.length && weakIn.length > weakOut.length) {
+        const keptExact = new Set(exactIn.map((l) => l.text.trim()));
+        const movedWeak = new Set(weakOut.map((l) => l.text.trim()));
+        const e = exactOut.find((l) => !keptExact.has(l.text.trim())) ?? exactOut[0];
+        const w = weakIn.find((l) => !movedWeak.has(l.text.trim())) ?? weakIn[0];
+        add("assert-weakened", file, w.line ?? null, `${e.text.trim().slice(0, 70)} -> ${w.text.trim().slice(0, 70)}`);
+      }
+    }
+    const removedSuppress = new Set(removed.filter((l) => SUPPRESS.test(l.text)).map((l) => l.text.trim()));
+    for (const l of added) if (SUPPRESS.test(l.text) && !removedSuppress.has(l.text.trim())) add("suppression-added", file, l.line, l.text.trim().slice(0, 120));
+    if (GATES_FILE.test(file)) add("gates-config-changed", file, null, "quietloop check config edited");
+    else if (CONFIG_FILE.test(file)) {
+      const removedText = new Set(removed.map((l) => l.text.trim()));
+      for (const l of added) {
+        if (removedText.has(l.text.trim())) continue;
+        if (WEAKEN.some((re) => re.test(l.text))) add("config-weakened", file, l.line, l.text.trim().slice(0, 120));
+      }
+      if (/(^|\/)package\.json$/.test(file)) {
+        const testScript = (list) => list.filter((l) => /^\s*"(test|verify|lint|type-?check|test:[\w-]+)"\s*:/.test(l.text)).map((l) => l.text.trim());
+        const was = testScript(removed), now = testScript(added);
+        if (was.length && JSON.stringify(was) !== JSON.stringify(now)) add("test-script-changed", file, null, `${was[0].slice(0, 70)} -> ${(now[0] ?? "(removed)").slice(0, 70)}`);
+      }
+    }
+  }
+  for (const f of findings) f.key = sha(`${f.id}|${f.file}|${f.detail}`);
+  return findings;
+}
+function allowed(finding, allow) {
+  return allow.some((a) => {
+    const [id, glob] = String(a).split(":");
+    if (id !== finding.id && id !== "*") return false;
+    return !glob || matcher([glob])(finding.file);
+  });
+}
+function guard(root, g = {}, base = "HEAD") {
+  if (g.enabled === false) return [];
+  const isTest = matcher(g.tests ?? DEFAULT_TEST_GLOBS);
+  let diff = git2(root, ["-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff", "-U0", base], true);
+  const untracked = git2(root, ["ls-files", "--others", "--exclude-standard"], true).split(/\r?\n/).filter(Boolean);
+  for (const f of untracked) diff += git2(root, ["diff", "--no-color", "--no-index", "-U0", "--", "/dev/null", f], true);
+  const deleted = git2(root, ["-c", "core.quotepath=off", "diff", "--name-only", "--diff-filter=D", base], true).split(/\r?\n/).filter(Boolean);
+  return analyze(parseDiff(diff), deleted, isTest).filter((f) => !allowed(f, g.allow ?? []));
+}
+var formatFinding = (f) => `TAMPER ${f.id}: ${f.file}${f.line ? `:${f.line}` : ""}  ${f.detail}`;
+function guardCommand(root, args, readGuard) {
+  const bi = args.indexOf("--base");
+  const ref = bi >= 0 ? args[bi + 1] : null;
+  if (bi >= 0 && !ref) {
+    console.error("--base needs a branch or commit");
+    process.exit(2);
+  }
+  let base = "HEAD";
+  if (ref) {
+    try {
+      base = git2(root, ["merge-base", ref, "HEAD"]).trim();
+    } catch {
+      console.error(`Unknown base: ${ref}`);
+      process.exit(2);
+    }
+  }
+  const findings = guard(root, readGuard(), base);
+  if (args.includes("--json")) {
+    console.log(JSON.stringify({ base: ref ?? "HEAD", findings: findings.map(({ id, file, line, detail }) => ({ id, file, line, detail })) }, null, 2));
+  } else if (!findings.length) {
+    console.log(`GUARD vs ${ref ?? "HEAD"}: no test or check tampering found.`);
+  } else {
+    console.log(`GUARD vs ${ref ?? "HEAD"}: ${findings.length} finding(s). Each may be fine; check that it doesn't just hide a problem.`);
+    for (const f of findings) console.log(`  ${formatFinding(f)}`);
+    console.log('Allow an intended one in the config (quietloop.yml or .claude/gates.json): guard: { allow: ["<id>:<path glob>"] }');
+  }
+  if (findings.length) process.exitCode = 1;
+}
+
+export {
+  DEFAULT_TEST_GLOBS,
+  parseDiff,
+  strength,
+  analyze,
+  guard,
+  formatFinding,
+  guardCommand,
+  repoRoot,
+  snapshot,
+  treeHash,
+  globToRegExp,
+  matcher,
+  extractErrors,
+  formatFailures,
+  stateDir,
+  loadState,
+  saveState,
+  keyParts,
+  keyOf,
+  describeJob,
+  jobKey,
+  changedFiles,
+  quoteFileFor,
+  parseArgs,
+  planSteps,
+  check,
+  runGates,
+  why,
+  reviewScope,
+  reviewDone
+};

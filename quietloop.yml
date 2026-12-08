@@ -1,0 +1,20 @@
+# quietloop's own checks (it runs them on itself, locally and through its GitHub Action).
+version: 1
+project:
+  name: quietloop
+jobs:
+  typecheck:
+    adapter: npm-script
+    with: { script: typecheck }
+    inputs: ["src/**", "tsconfig.json", "package.json", "package-lock.json"]
+  test:
+    description: Builds dist/ and runs every test, including the adapters against real Vitest, Jest and Playwright
+    adapter: npm-script
+    with: { script: test }
+    timeout: 20m
+workflows:
+  quick: [[typecheck, test]]
+  full: [[typecheck, test]]
+guard:
+  # dist/ is built from src/ and bundles Zod and YAML, whose own lint comments are not our suppressions.
+  allow: ["suppression-added:dist/**"]

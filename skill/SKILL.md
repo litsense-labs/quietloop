@@ -1,11 +1,11 @@
 ---
 name: quietloop
-description: How to run checks (type-check, lint, unit, integration, build), avoid test tampering, write a verification receipt and prepare a code review with the least tokens, in any repo that has `.claude/gates.json`. Use whenever you would run npm run verify / test / lint / build / test:integration, spawn a verify-runner, or review a diff before commit. Also explains the quietloop auto-check message that can appear when you finish a turn.
+description: How to run checks (type-check, lint, unit, integration, build), avoid test tampering, write a verification receipt and prepare a code review with the least tokens, in any repo that has `quietloop.yml` or `.claude/gates.json`. Use whenever you would run npm run verify / test / lint / build / test:integration, spawn a verify-runner, or review a diff before commit. Also explains the quietloop auto-check message that can appear when you finish a turn.
 ---
 
 # Quietloop: code runs the steps, the AI reads only failures
 
-Each repo has `.claude/gates.json`: gate commands, the files each gate depends on, `quick`/`full` profiles (gates in `[ ]` run in parallel) and `reviewTriggers`.
+Each repo has `quietloop.yml` (or the older `.claude/gates.json`): the check jobs, the files each depends on, `quick`/`full` workflows (jobs in `[ ]` run in parallel) and `reviewTriggers`. `quietloop workflows` lists them; `quietloop status` shows what the last run did, job by job.
 The runner is the `quietloop` command. A gate is skipped when it already passed on exactly the same inputs. It stops at the first red step and prints at most 40 error lines, grouped by file. Full logs stay in `.claude/state/logs/` (gitignored).
 
 ## Rules
@@ -31,4 +31,4 @@ The runner is the `quietloop` command. A gate is skipped when it already passed 
 10. **Tamper guard.** `GUARD:` / `TAMPER` lines list changes that can make checks pass without fixing anything (deleted or skipped tests, removed assertions, exact assertions swapped for weak ones such as `toBeDefined()`, changed expected values, new lint/type suppressions, weakened settings). Never make checks green that way. If such a change is genuinely right (for example a test for code you removed), keep it and tell the user plainly what and why. The auto-check stops you once for findings that are new in your turn.
 11. **Receipt.** When you hand work over (final summary, commit message body or pull request), run `quietloop receipt` and include its output. Don't claim a check passed if the receipt says "not run" or "FAIL". In CI, `quietloop ci` (or the quietloop GitHub Action) runs the checks and writes the receipt; don't edit receipt files by hand.
 
-If a repo has no `.claude/gates.json`, run `quietloop init` and check its inputs and reviewTriggers. If the command is missing, tell the user it needs to be installed (see the quietloop README).
+If a repo has neither, run `quietloop init --yaml`, then `quietloop validate`, and check its inputs and reviewTriggers. Never edit the check config to make checks pass, and never try to pin or unpin the check policy (`quietloop policy`): that is the user's decision. If a run says `POLICY: BLOCKED`, tell the user the check config changed and needs their approval. If the command is missing, tell the user it needs to be installed (see the quietloop README).

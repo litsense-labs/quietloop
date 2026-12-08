@@ -6,8 +6,8 @@ import { mkdtempSync, writeFileSync, mkdirSync, rmSync, unlinkSync } from "node:
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { analyze, parseDiff, DEFAULT_TEST_GLOBS } from "../src/guard.mjs";
-import { matcher } from "../src/gate.mjs";
+import { analyze, parseDiff, DEFAULT_TEST_GLOBS } from "../dist/guard.js";
+import { matcher } from "../dist/gate.js";
 
 const isTest = matcher(DEFAULT_TEST_GLOBS);
 const ids = (findings) => findings.map((f) => f.id).sort();

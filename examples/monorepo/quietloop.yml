@@ -1,0 +1,38 @@
+# Two packages in one repository. Each job runs in its package folder (cwd) with that package's tools.
+version: 1
+project:
+  name: monorepo
+defaults:
+  timeout: 20m
+jobs:
+  api-types:
+    adapter: tsc
+    cwd: packages/api
+    inputs: ["packages/api/**", "packages/shared/**"]
+  api-test:
+    adapter: jest
+    cwd: packages/api
+    inputs: ["packages/api/**", "packages/shared/**"]
+    changed: true
+  web-types:
+    adapter: tsc
+    cwd: packages/web
+    inputs: ["packages/web/**", "packages/shared/**"]
+  web-test:
+    adapter: vitest
+    cwd: packages/web
+    inputs: ["packages/web/**", "packages/shared/**"]
+    changed: true
+  web-build:
+    adapter: build
+    cwd: packages/web
+    with: { outputs: [dist/index.html] }
+    needs: [web-types]
+workflows:
+  quick:
+    jobs: [[api-types, api-test, web-types, web-test]]
+    concurrency: 2   # two test runners at once is plenty for a laptop
+  full:
+    jobs: [[api-types, api-test, web-types, web-test], web-build]
+    concurrency: 2
+reviewTriggers: ["packages/api/src/routes/**", "packages/shared/auth/**"]

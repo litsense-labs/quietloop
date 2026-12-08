@@ -1,0 +1,43 @@
+# A TypeScript app (Next.js, Vite, ...). Run: quietloop (quick), quietloop full, quietloop --changed.
+version: 1
+project:
+  name: node-app
+defaults:
+  timeout: 15m
+  # type-check, lint and tests never read docs
+  inputs: ["**", "!**/*.md", "!docs/**"]
+jobs:
+  type-check:
+    adapter: tsc
+  lint:
+    # a plain program, so it can have its own changed-files command
+    run: [npm, run, lint]
+    changed:
+      run: [npx, eslint, "{files}"]
+      match: ["**/*.{ts,tsx,js,jsx,mjs,cjs}"]
+  test:
+    adapter: vitest
+    changed: true
+  build:
+    adapter: build
+    with: { outputs: [dist/index.html] }
+    inputs: ["**"]
+    timeout: 30m
+  e2e:
+    description: Browser tests; reported, but not required
+    adapter: playwright
+    with: { project: chromium }
+    needs: [build]
+    optional: true
+    retries: 1
+    timeout: 20m
+workflows:
+  quick: [[type-check, lint, test]]
+  full:
+    description: Before a commit or merge
+    jobs: [[type-check, lint, test], build, e2e]
+env: [.env.local]
+reviewTriggers: ["src/api/**", "**/*auth*", "**/migrations/**"]
+hook:
+  profile: quick
+  changed: true

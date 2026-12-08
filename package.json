@@ -1,7 +1,7 @@
 {
   "name": "quietloop",
-  "version": "0.8.2",
-  "description": "Cheap, honest verification for AI coding agents: cached failures-only checks, a test-tampering guard and verification receipts.",
+  "version": "0.9.0",
+  "description": "Cheap, honest verification for AI coding agents: cached failures-only check workflows, tool adapters, a test-tampering guard and verification receipts.",
   "keywords": [
     "ai",
     "agents",
@@ -30,7 +30,7 @@
   },
   "files": [
     "bin",
-    "src",
+    "dist",
     "skill",
     "LICENSE",
     "README.md",
@@ -40,6 +40,19 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test"
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p .",
+    "test": "node scripts/build.mjs && node --test",
+    "prepublishOnly": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "22.20.7",
+    "esbuild": "0.28.2",
+    "jest": "30.5.2",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
   }
 }

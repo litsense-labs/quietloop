@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, mkdirSync, rmSync, existsSync, readFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { globToRegExp, extractErrors } from "../src/gate.mjs";
+import { globToRegExp, extractErrors } from "../dist/gate.js";
 
 const GATE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "quietloop.mjs");
 
@@ -108,7 +108,7 @@ test("review-scope flags risky files, review-done caches it", () => {
 });
 
 test("snapshot sees a same-size edit made in the same second as the last index write (racy git)", async () => {
-  const { snapshot } = await import("../src/gate.mjs");
+  const { snapshot } = await import("../dist/gate.js");
   const { statSync, utimesSync } = await import("node:fs");
   const dir = mkdtempSync(path.join(tmpdir(), "gate-racy-"));
   const sh = (args) => spawnSync("git", args, { cwd: dir, encoding: "utf8" });

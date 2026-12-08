@@ -137,7 +137,7 @@ test("a slow server never delays the check run", async () => {
 });
 
 test("agent detection", async () => {
-  const { detectAgent } = await import("../src/telemetry.mjs");
+  const { detectAgent } = await import("../dist/telemetry.js");
   assert.equal(detectAgent({ CLAUDECODE: "1" }), "claude-code");
   assert.equal(detectAgent({ CURSOR_TRACE_ID: "x" }), "cursor");
   assert.equal(detectAgent({ CODEX_SANDBOX: "1" }), "codex");

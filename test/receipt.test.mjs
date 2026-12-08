@@ -1,4 +1,4 @@
-// Verification receipt: proof of what passed on exactly this code.
+// Verification receipt: evidence of what ran on exactly this code.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -91,12 +91,12 @@ test("verify-receipt: matches only the exact code it was made for", () => {
 const LOCAL = { ...ENV, GITHUB_ACTIONS: "", CI: "" };
 const cliEnv = (dir, env, ...args) => spawnSync(process.execPath, [BIN, ...args], { cwd: dir, encoding: "utf8", env });
 
-test("receipt v2: each pass carries its command, exit code and output digest, plus where it ran", () => {
+test("receipt: each pass carries its command, exit code and output digest, plus where it ran", () => {
   const dir = repo({ lint: 'node -e "console.log(1)"' });
   try {
     assert.equal(cliEnv(dir, LOCAL, "full").status, 0);
     const r = JSON.parse(cliEnv(dir, LOCAL, "receipt", "--json").stdout);
-    assert.equal(r.receipt, 2);
+    assert.equal(r.receipt, 3);
     const [c] = r.checks;
     assert.equal(c.command, 'node -e "console.log(1)"');
     assert.equal(c.exit, 0);
@@ -115,7 +115,7 @@ test("receipt v2: each pass carries its command, exit code and output digest, pl
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("receipt v2: proof saved by an older version shows unknown evidence as null, not made up", () => {
+test("receipt: proof saved by an older version shows unknown evidence as null, not made up", () => {
   const dir = repo({ lint: "node -e 0" });
   try {
     cli(dir, "full");
@@ -137,8 +137,8 @@ test("in-toto statement: git tree subject, commit subject only for committed cod
     cli(dir, "full");
     const s = JSON.parse(cli(dir, "receipt", "--in-toto").stdout);
     assert.equal(s._type, "https://in-toto.io/Statement/v1");
-    assert.equal(s.predicateType, "https://github.com/litsense-labs/quietloop/receipt/v2");
-    assert.equal(s.predicate.receipt, 2);
+    assert.equal(s.predicateType, "https://github.com/litsense-labs/quietloop/receipt/v3");
+    assert.equal(s.predicate.receipt, 3);
     assert.deepEqual(s.subject.map((x) => x.name), ["git-tree", "git-commit"]);
     assert.equal(s.subject[0].digest.gitTree, s.predicate.code.tree);
     assert.equal(s.subject[1].digest.gitCommit, s.predicate.code.commit);
@@ -162,6 +162,9 @@ test("verify-receipt reads v1, v2 and in-toto receipts, and refuses a statement 
       assert.match(r.stdout, /RECEIPT MATCHES/);
     }
     const st = JSON.parse(readFileSync(path.join(dir, "receipt.intoto.json"), "utf8"));
+    // a statement written by 0.8 (predicate type v2) still verifies
+    writeFileSync(path.join(dir, "receipt-v2.intoto.json"), JSON.stringify({ ...st, predicateType: "https://github.com/litsense-labs/quietloop/receipt/v2", predicate: { ...st.predicate, receipt: 2 } }));
+    assert.equal(cli(dir, "verify-receipt", "receipt-v2.intoto.json").status, 0);
     st.subject[0].digest.gitTree = "0".repeat(40);
     writeFileSync(path.join(dir, "receipt-bad.json"), JSON.stringify(st));
     const bad = cli(dir, "verify-receipt", "receipt-bad.json");

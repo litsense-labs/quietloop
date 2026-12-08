@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, existsSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { defaultBase, annotations } from "../src/ci.mjs";
+import { defaultBase, annotations } from "../dist/ci.js";
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "quietloop.mjs");
 const HOME = mkdtempSync(path.join(tmpdir(), "ql-ci-home-"));

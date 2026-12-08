@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.0 (not released yet)
+
+quietloop becomes a small workflow engine for checks. Existing `.claude/gates.json` files keep working and run on the same engine.
+
+- **`quietloop.yml`**: jobs with `run` (a program and its arguments, no shell), `shell` or an `adapter`; `needs`, `cwd`, `timeout`, `retries`, `optional`, per-job `changed` commands; named workflows of parallel steps with a concurrency limit. The whole file is validated before anything runs, with every problem listed. See [docs/config.md](docs/config.md) and [examples/](examples/).
+- **Engine**: jobs move through CREATED, VALIDATED, QUEUED, RUNNING and SUCCEEDED / FAILED / CANCELLED, or BLOCKED when a job they need failed. Retries mark a pass after a failure as FLAKY. Timeouts and Ctrl+C stop the whole process tree. A second run in the same repository waits for the first. Every run is journaled; a run whose process died shows as INTERRUPTED.
+- **Adapters** for TypeScript, Vitest, Jest, Playwright Test, npm scripts, builds and any tool that writes JUnit XML. Results come from the tool's own report: exit 0 with failed tests, no tests at all, or a build that didn't rewrite its outputs all fail. Tools run from `node_modules`, never downloaded. See [docs/adapters.md](docs/adapters.md).
+- **Receipt v3**: each check says whether quietloop **observed** it or it was **claimed** (`quietloop import <job> --junit <file>`), whether it is mandatory, its test counts and tool version; the receipt records the config, workflow and policy fingerprints. New verdict `verified-with-claims`. Optional jobs are listed but do not decide the verdict. `verify-receipt` still reads v1 and v2. See [docs/evidence.md](docs/evidence.md).
+- **Policy pin**: `quietloop policy pin` (a person at a terminal only; refused in CI, under AI agents and through MCP) or `QUIETLOOP_POLICY_SHA256` / the Action's `policy` input in CI. A run whose check config differs from the pin is blocked.
+- **New commands**: `run`, `status`, `runs`, `validate`, `workflows`, `detect`, `policy`, `import`, `init --yaml`, `receipt --workflow`. Every command is documented in [docs/commands.md](docs/commands.md).
+- **MCP**: new tools `run_workflow`, `detect_project`, `list_workflows`, `validate_workflow`, `get_execution_status`, `get_execution_report`, `verify_receipt`. No tool can pin the policy, import a claim or skip a mandatory job.
+- **Redaction**: secret-looking environment values (including a job's own env) and token shapes, including passwords in URLs, are cut from logs as they are written.
+- **Changed behaviour**: every job, including `.claude/gates.json` gates, now has a timeout, 60 minutes unless set. When `quick` or `full` isn't defined, it means every job instead of an error.
+- **Inside**: rewritten in TypeScript with Zod; Zod and YAML are bundled into `dist/`, so installing quietloop still installs nothing else.
+
 ## 0.8.2
 
 - **Security: shell injection in `--changed` mode.** Changed file names were put into the gate command inside double quotes, where a POSIX shell still runs `$(…)` and backticks, so a file with a crafted name could run a command when `quietloop --changed` (or the auto-check hook) ran on Linux or macOS. Names are now single-quoted for POSIX shells. On Windows, names that cmd.exe would expand (`%`, `!`) or can't quote (`"`) are refused, as are control characters everywhere; when a name is refused, the full gate runs instead, so nothing goes unchecked. Upgrade if you use `--changed` or the hooks.

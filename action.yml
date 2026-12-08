@@ -7,7 +7,7 @@ branding:
 
 inputs:
   profile:
-    description: The profile or gate names from .claude/gates.json to run. The receipt covers the "full" profile.
+    description: The workflow (or job names) to run from quietloop.yml or .claude/gates.json. The receipt covers this workflow when it is a single name.
     default: full
   base:
     description: Branch or commit for the tamper guard to compare with. Default is the pull request's target branch, or the commit before a push.
@@ -18,13 +18,16 @@ inputs:
   artifact-name:
     description: Name of the uploaded receipt artifact. Make it unique in a matrix.
     default: quietloop-receipt
+  policy:
+    description: The expected check-policy fingerprint (quietloop policy shows it). When set, a run whose check config differs is blocked. Pass it from a protected repository variable, not from a file the pull request can change.
+    default: ""
   attest:
     description: Sign the receipt with a GitHub artifact attestation. Needs the job permissions id-token write and attestations write.
     default: "false"
 
 outputs:
   verdict:
-    description: verified, verified-with-findings or not-verified.
+    description: verified, verified-with-claims, verified-with-findings or not-verified.
     value: ${{ steps.ci.outputs.verdict }}
   receipt:
     description: Path to quietloop-receipt.json.
@@ -42,8 +45,8 @@ runs:
           exit 2
         fi
 
-    # Runs from the action's own checkout: quietloop has no dependencies, so nothing is installed
-    # and the version is the one pinned by the action's ref. Telemetry is off in CI.
+    # Runs from the action's own checkout: quietloop ships built (dist/, with its two libraries bundled), so
+    # nothing is installed and the version is the one pinned by the action's ref. Telemetry is off in CI.
     - name: Run checks and write the receipt
       id: ci
       shell: bash
@@ -52,6 +55,7 @@ runs:
         DO_NOT_TRACK: "1"
         QUIETLOOP_PROFILE: ${{ inputs.profile }}
         QUIETLOOP_BASE: ${{ inputs.base }}
+        QUIETLOOP_POLICY_SHA256: ${{ inputs.policy }}
       run: |
         set +e
         node "$GITHUB_ACTION_PATH/bin/quietloop.mjs" ci $QUIETLOOP_PROFILE --base "$QUIETLOOP_BASE"

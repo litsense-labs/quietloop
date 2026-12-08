@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { detectConfig } from "../src/init.mjs";
+import { detectConfig } from "../dist/init.js";
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "quietloop.mjs");
 const tmp = () => mkdtempSync(path.join(tmpdir(), "gates-init-"));
