@@ -42,7 +42,16 @@ export function workflowFingerprint(p: Project, names: string[]): string {
 }
 
 const pinsFile = () => path.join(home(), "pins.json");
-const repoId = (root: string) => sha256(realpathSync(root)).slice(0, 32);
+/**
+ * One spelling per folder, so a pin can't be missed (which would let a changed policy through): the native
+ * realpath expands Windows 8.3 short names and fixes the case of each part; Windows paths are also compared
+ * case-insensitively, with one kind of slash.
+ */
+export function canonicalRoot(root: string): string {
+  const real = realpathSync.native(root);
+  return process.platform === "win32" ? real.replace(/\//g, "\\").toLowerCase() : real;
+}
+const repoId = (root: string) => sha256(canonicalRoot(root)).slice(0, 32);
 
 interface Pin { fingerprint: string; at: string; file: string; root: string }
 function readPins(): Record<string, Pin> {
@@ -74,7 +83,7 @@ export function pinRefusal(env: NodeJS.ProcessEnv = process.env, tty = Boolean(p
 
 export function writePin(root: string, p: Project): Pin {
   const pins = readPins();
-  const pin: Pin = { fingerprint: policyFingerprint(p), at: new Date().toISOString(), file: p.file, root: realpathSync(root) };
+  const pin: Pin = { fingerprint: policyFingerprint(p), at: new Date().toISOString(), file: p.file, root: realpathSync.native(root) };
   pins[repoId(root)] = pin;
   writeFileSync(pinsFile(), JSON.stringify(pins, null, 2) + "\n");
   return pin;

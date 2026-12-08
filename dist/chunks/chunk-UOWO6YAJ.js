@@ -56,7 +56,11 @@ function workflowFingerprint(p, names) {
   return sha256(canonical({ steps, jobs: Object.fromEntries([...jobs].sort().map((n) => [n, pol.jobs[n]])) }));
 }
 var pinsFile = () => path.join(home(), "pins.json");
-var repoId = (root) => sha256(realpathSync(root)).slice(0, 32);
+function canonicalRoot(root) {
+  const real = realpathSync.native(root);
+  return process.platform === "win32" ? real.replace(/\//g, "\\").toLowerCase() : real;
+}
+var repoId = (root) => sha256(canonicalRoot(root)).slice(0, 32);
 function readPins() {
   try {
     return JSON.parse(readFileSync(pinsFile(), "utf8"));
@@ -83,7 +87,7 @@ function pinRefusal(env = process.env, tty = Boolean(process.stdin.isTTY && proc
 }
 function writePin(root, p) {
   const pins = readPins();
-  const pin = { fingerprint: policyFingerprint(p), at: (/* @__PURE__ */ new Date()).toISOString(), file: p.file, root: realpathSync(root) };
+  const pin = { fingerprint: policyFingerprint(p), at: (/* @__PURE__ */ new Date()).toISOString(), file: p.file, root: realpathSync.native(root) };
   pins[repoId(root)] = pin;
   writeFileSync(pinsFile(), JSON.stringify(pins, null, 2) + "\n");
   return pin;
@@ -102,6 +106,7 @@ export {
   policyOf,
   policyFingerprint,
   workflowFingerprint,
+  canonicalRoot,
   readPin,
   pinStatus,
   pinRefusal,

@@ -435,6 +435,19 @@ test("policy: a pinned policy lets runs through; a changed check config is BLOCK
   } finally { delete process.env.QUIETLOOP_HOME; rm(dir); rm(home); }
 });
 
+test("policy: a pin applies however the repo path is spelled (Windows case and short names)", { skip: process.platform !== "win32" }, () => {
+  const dir = repo(GOOD, { "src/a.js": "1\n" });
+  const home = mkdtempSync(path.join(tmpdir(), "ql-pin-case-"));
+  try {
+    process.env.QUIETLOOP_HOME = home;
+    // the same folder, spelled with another case (as a short 8.3 name or a typed path would be)
+    const other = dir.replace(/^[a-z]:/i, (d) => (d === d.toUpperCase() ? d.toLowerCase() : d.toUpperCase())).replace(/ql-platform-/i, (s) => s.toUpperCase());
+    assert.notEqual(other, dir);
+    writePin(other, loadProject(dir));
+    assert.equal(pinStatus(dir, loadProject(dir)).state, "match", "pinned under another spelling: must still apply");
+  } finally { delete process.env.QUIETLOOP_HOME; rm(dir); rm(home); }
+});
+
 test("policy: in CI the expected fingerprint comes from QUIETLOOP_POLICY_SHA256", () => {
   const dir = repo(GOOD, { "src/a.js": "1\n" });
   try {

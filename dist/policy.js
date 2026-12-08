@@ -2,6 +2,7 @@
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
+  canonicalRoot,
   pinRefusal,
   pinStatus,
   pinsPath,
@@ -11,7 +12,7 @@ import {
   removePin,
   workflowFingerprint,
   writePin
-} from "./chunks/chunk-YGCMOR3L.js";
+} from "./chunks/chunk-UOWO6YAJ.js";
 import "./chunks/chunk-OGLTZ7T5.js";
 import "./chunks/chunk-U3N5PP2S.js";
 import "./chunks/chunk-UI3MV2WT.js";
@@ -21,6 +22,7 @@ import "./chunks/chunk-GO653ORI.js";
 import "./chunks/chunk-FRVKSWLW.js";
 import "./chunks/chunk-DL6CI7NL.js";
 export {
+  canonicalRoot,
   pinRefusal,
   pinStatus,
   pinsPath,
