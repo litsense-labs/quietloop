@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.0 (not released yet)
+## 0.9.0
 
 quietloop becomes a small workflow engine for checks. Existing `.claude/gates.json` files keep working and run on the same engine.
 
