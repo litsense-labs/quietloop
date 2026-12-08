@@ -251,13 +251,24 @@ function runGate(root, name, cmd, logName = name) {
 }
 
 /** Changed files vs HEAD plus new files, as repo-relative paths that still exist. */
+// -z: raw names, NUL-separated (without it git C-quotes non-ASCII names, which then never matched a file).
 function changedFiles(root) {
-  const tracked = git(["diff", "--name-only", "HEAD"], { cwd: root, allowFail: true }).split(/\r?\n/).filter(Boolean);
-  const untracked = git(["ls-files", "--others", "--exclude-standard"], { cwd: root }).split(/\r?\n/).filter(Boolean);
+  const tracked = git(["diff", "--name-only", "-z", "HEAD"], { cwd: root, allowFail: true }).split("\0").filter(Boolean);
+  const untracked = git(["ls-files", "-z", "--others", "--exclude-standard"], { cwd: root }).split("\0").filter(Boolean);
   return [...new Set([...tracked, ...untracked])].filter((f) => existsSync(path.join(root, f)));
 }
 
-const quoteFile = (f) => `"${f.replace(/"/g, '\\"')}"`;
+/**
+ * Quote a file name for the shell that runs gate commands (`shell: true`: /bin/sh, or cmd.exe on Windows),
+ * so it reaches the command as one plain argument. Returns null when that can't be done safely.
+ * POSIX: single quotes, where nothing expands. cmd.exe: double quotes stop & | < > ^, but %VAR% and !VAR! still
+ * expand inside them and a " can't be escaped, so names with % ! " are refused. Control characters: refused everywhere.
+ */
+export function quoteFileFor(f, platform = process.platform) {
+  if (/[\x00-\x1f\x7f]/.test(f)) return null;
+  if (platform === "win32") return /[%!"]/.test(f) ? null : `"${f}"`;
+  return `'${f.replace(/'/g, "'\\''")}'`;
+}
 
 export function parseArgs(args) {
   const opts = { force: false, changed: false, json: false, maxLines: DEFAULT_MAX_LINES, targets: [] };
@@ -324,7 +335,11 @@ export async function check(root, opts, out = (l) => console.log(l)) {
     const match = matcher(s.changedMatch ?? s.inputs);
     const files = changed.filter(match);
     if (!files.length) return { name, noChanges: true, fullKey, slot: `${name}@changed` };
-    const cmd = s.changed.replace("{files}", files.map(quoteFile).join(" "));
+    const quoted = files.map((f) => quoteFileFor(f));
+    const unsafe = quoted.filter((q) => q === null).length;
+    // Never put a name the shell could read as code into the command: check everything instead.
+    if (unsafe) return { name, cmd: s.cmd, key: fullKey, fullKey, slot: name, unsafeNames: unsafe };
+    const cmd = s.changed.replace("{files}", quoted.join(" "));
     return { name, cmd, key: keyOf({ ...fullParts, command: cmd, mode: "changed" }), fullKey, slot: `${name}@changed`, files: files.length };
   };
 
@@ -359,7 +374,8 @@ export async function check(root, opts, out = (l) => console.log(l)) {
         tot.secsRun += r.secs;
         tot.rawChars += logChars;
         if (!p.slot.includes("@")) state.last[p.name] = { secs: r.secs, logChars };
-        const scope = p.files ? ` on ${p.files} changed file(s)` : "";
+        const scope = p.files ? ` on ${p.files} changed file(s)`
+          : p.unsafeNames ? ` (${p.unsafeNames} changed file name(s) can't be passed to the shell safely: ran the full gate)` : "";
         if (r.ok) {
           state.passed[p.slot] = p.key;
           const flaky = state.failed[p.slot] === p.key;

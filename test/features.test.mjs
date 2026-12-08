@@ -7,7 +7,7 @@ import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, rmSync, existsSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { extractErrors, matcher } from "../src/gate.mjs";
+import { extractErrors, matcher, quoteFileFor } from "../src/gate.mjs";
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "quietloop.mjs");
 const HOME = mkdtempSync(path.join(tmpdir(), "ql-feat-home-"));
@@ -110,6 +110,55 @@ test("A4: --changed runs the related command on changed files only, or skips", (
     run(dir);
     assert.equal(count(dir, "full"), 1);
   } finally { cleanup(dir); }
+});
+
+const ARGS_GATE = { test: { cmd: counter("full"), changed: "node -e \"require('fs').writeFileSync('.claude/state/args', JSON.stringify(process.argv.slice(1)))\" {files}", changedMatch: ["**/*.ts"] } };
+const argsOf = (dir) => JSON.parse(readFileSync(path.join(dir, ".claude/state/args"), "utf8")).sort();
+
+test("A4b: --changed passes hostile file names as plain arguments, never as shell code", () => {
+  const dir = makeRepo({ gates: ARGS_GATE, profiles: { quick: ["test"] } });
+  try {
+    const names = ["src/a$(node -e 1>pwned1).ts", "src/b`touch pwned2`.ts", "src/c'; touch pwned3; '.ts", "src/d;touch pwned4.ts"];
+    const ok = names.filter((n) => { try { writeFileSync(path.join(dir, n), "x\n"); return true; } catch { return false; } });
+    assert.ok(ok.length >= 3, "the file system accepts most of the hostile names");
+    const r = run(dir, "--changed");
+    assert.match(r.stdout, /test\s+PASS/, r.stdout + r.stderr);
+    for (const f of ["pwned1", "pwned2", "pwned3", "pwned4"]) assert.equal(existsSync(path.join(dir, f)), false, `${f} must not be created`);
+    assert.deepEqual(argsOf(dir), ok.sort());
+  } finally { cleanup(dir); }
+});
+
+test("A4c: --changed includes non-ASCII file names", () => {
+  const dir = makeRepo({ gates: ARGS_GATE, profiles: { quick: ["test"] } });
+  try {
+    writeFileSync(path.join(dir, "src/größe.ts"), "x\n");
+    assert.match(run(dir, "--changed").stdout, /on 1 changed file\(s\)/);
+    assert.deepEqual(argsOf(dir), ["src/größe.ts"]);
+  } finally { cleanup(dir); }
+});
+
+test("A4d: a name the shell can't take safely runs the full gate instead", () => {
+  const dir = makeRepo({ gates: ARGS_GATE, profiles: { quick: ["test"] } });
+  const name = process.platform === "win32" ? "src/x%PATH%.ts" : "src/x\ny.ts";
+  try {
+    writeFileSync(path.join(dir, name), "x\n");
+    const r = run(dir, "--changed");
+    assert.match(r.stdout, /test\s+PASS/);
+    assert.match(r.stdout, /1 changed file name\(s\) can't be passed to the shell safely: ran the full gate/);
+    assert.equal(count(dir, "full"), 1);
+    assert.equal(existsSync(path.join(dir, ".claude/state/args")), false);
+  } finally { cleanup(dir); }
+});
+
+test("quoteFileFor quotes for the shell that runs it and refuses what it can't quote", () => {
+  assert.equal(quoteFileFor("src/a$(x).ts", "linux"), "'src/a$(x).ts'");
+  assert.equal(quoteFileFor("it's.ts", "darwin"), "'it'\\''s.ts'");
+  assert.equal(quoteFileFor("a\nb.ts", "linux"), null);
+  assert.equal(quoteFileFor("src/a$(x).ts", "win32"), "\"src/a$(x).ts\"");
+  assert.equal(quoteFileFor("a%PATH%.ts", "win32"), null);
+  assert.equal(quoteFileFor("a!x!.ts", "win32"), null);
+  assert.equal(quoteFileFor("a\"b.ts", "win32"), null);
+  assert.equal(quoteFileFor("a\tb.ts", "win32"), null);
 });
 
 test("A5: fail then pass on the same code is flagged flaky", () => {

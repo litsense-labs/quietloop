@@ -198,7 +198,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - uses: litsense-labs/quietloop@v0.8.1
+      - uses: litsense-labs/quietloop@v0.8.2
         with:
           attest: true
 ```
