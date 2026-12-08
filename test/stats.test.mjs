@@ -57,7 +57,55 @@ test("adoption counts quietloop vs raw check commands in transcripts", () => {
   const line = (cmd) => JSON.stringify({ timestamp: ts, message: { content: [{ type: "tool_use", name: "Bash", input: { command: cmd } }] } });
   writeFileSync(path.join(dir, "p1", "s.jsonl"), [line("quietloop full"), line("npm run verify"), line("git status"), line("node ~/tools/gate.mjs")].join("\n"));
   const a = stats.adoption(Date.now() - 86400000, dir);
-  assert.deepEqual(a, { quietloop: 2, raw: 1, transcripts: 1 });
+  assert.deepEqual(a, { quietloop: 2, raw: 1, targeted: 0, transcripts: 1 });
+});
+
+test("adoption counts each tool call once, even when its line repeats", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "ql-proj-"));
+  mkdirSync(path.join(dir, "p1"));
+  const ts = new Date().toISOString();
+  const line = (id, cmd) => JSON.stringify({ timestamp: ts, message: { content: [{ type: "tool_use", id, name: "Bash", input: { command: cmd } }] } });
+  writeFileSync(path.join(dir, "p1", "a.jsonl"), [line("t1", "npm run verify"), line("t1", "npm run verify"), line("t2", "quietloop full")].join("\n"));
+  writeFileSync(path.join(dir, "p1", "b.jsonl"), line("t2", "quietloop full"));
+  assert.deepEqual(stats.adoption(Date.now() - 86400000, dir), { quietloop: 1, raw: 1, targeted: 0, transcripts: 2 });
+});
+
+test("classifyCommand: quietloop only when it is the command run", () => {
+  const c = stats.classifyCommand;
+  assert.equal(c("quietloop full"), "quietloop");
+  assert.equal(c("cd /repo && FOO=1 npx quietloop --changed 2>&1 | tail"), "quietloop");
+  assert.equal(c("node ~/.claude/tools/gate.mjs quick"), "quietloop");
+  assert.equal(c('cd "/d/dev/quietloop" && git status'), null);
+  assert.equal(c("git -C quietloop log --oneline -3"), null);
+});
+
+test("classifyCommand: raw checks, but not E2E scripts or text that is not run", () => {
+  const c = stats.classifyCommand;
+  assert.equal(c("npm run verify 2>&1 | tail -20"), "raw");
+  assert.equal(c('cd "/d/app" && export TEMP="/x" && npm run test'), "raw");
+  assert.equal(c("npx tsc --noEmit -p tsconfig.json"), "raw");
+  assert.equal(c("uv run pytest -q"), "raw");
+  assert.equal(c("npx vitest run --project integration"), "raw");
+  assert.equal(c("npm run test:e2e -- --grep login"), null);
+  assert.equal(c("BASE_URL=http://localhost:3200 npm run test:journey > out.log"), null);
+  assert.equal(c('git commit -m "fix: npm run verify was red"'), null);
+  assert.equal(c("cat > .github/workflows/ci.yml <<'EOF'\n    steps:\n      - run: npm run verify\nEOF\ngit add ."), null);
+  assert.equal(c("git commit -F - <<'EOF'\nran npm run lint\nEOF"), null);
+});
+
+test("classifyCommand: single-file test runs are counted apart", () => {
+  const c = stats.classifyCommand;
+  assert.equal(c("npx vitest run tests/site.test.ts 2>&1 | tail"), "targeted");
+  assert.equal(c("npx vitest run --config vitest.integration.config.ts tests/integration/a.test.ts"), "targeted");
+  assert.equal(c("uv run pytest -q tests/test_agent.py::test_echo"), "targeted");
+  assert.equal(c("npm run test -- src/lib/x.test.ts"), "targeted");
+  assert.equal(c("npx vitest run tests/a.test.ts && npm run lint"), "raw");
+});
+
+test("report shows single-file runs apart from the adoption percentage", () => {
+  const r = stats.buildReport(7, { adoption: { quietloop: 8, raw: 2, targeted: 5, transcripts: 1 } });
+  assert.match(r, /8 check commands through quietloop, 2 raw \(80%\); 5 single-file test runs not counted/);
+  assert.match(r, /\[x\] Agents used quietloop for at least 80%/);
 });
 
 test("report command prints and writes a file", () => {

@@ -36,12 +36,40 @@ export function readEvents(sinceMs) {
   }).filter((e) => e && Date.parse(e.t) >= sinceMs);
 }
 
-/** Count how agent sessions ran checks: through quietloop, or raw. Reads only Bash command strings from Claude Code transcripts. */
+// A check command run without quietloop. `(?![\w:-])` keeps npm scripts such as test:e2e or test:journey out (E2E is not a quietloop gate).
+const RAW = /\b(npm run (verify|test|lint|build|type-?check|test:integration|test:component)(?![\w:-])|npx (vitest|tsc|eslint)\b|tsc --noEmit|pytest\b|ruff (check|format))/;
+const TEST_RUNNER = /\b(vitest|pytest|jest)\b|\bnpm (run )?test(:\w+)? --/;
+// A path or test id: what makes a test run a single-file run (a test-writing loop, not a full gate).
+const TEST_TARGET = /^(?!-)(\S*[/\\]\S*|\S+\.(test|spec)\.[cm]?[jt]sx?|\S*test_\w*\.py|\S+_test\.py|\S+::\S+)$/;
+
+/** Drop text that is not run: heredoc bodies, quoted strings, redirection targets. */
+function runnableText(cmd) {
+  return cmd
+    .replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\s*(\n|$|\)))/g, "<<_")
+    .replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '""')
+    .replace(/\d*>>?&?\s*[^\s;&|)]+/g, " ");
+}
+
+/** Classify one shell command: "quietloop", "raw", "targeted" (one test file or test id), or null. */
+export function classifyCommand(cmd) {
+  const segs = runnableText(cmd)
+    .split(/&&|\|\||[;|\n(]|\$\(/)
+    .map((s) => s.trim().replace(/^((\w+=\S*|export|timeout\s+\d+\w?|command|exec|time)\s+)+/, ""));
+  if (segs.some((s) => /^(npx\s+(-y\s+)?)?quietloop(\.cmd)?(\s|$)/.test(s) || /^node\s+\S*gate\.mjs(\s|$)/.test(s))) return "quietloop";
+  let targeted = false;
+  for (const s of segs) {
+    if (!RAW.test(s)) continue;
+    if (TEST_RUNNER.test(s) && s.split(/\s+/).some((t) => TEST_TARGET.test(t))) { targeted = true; continue; }
+    return "raw";
+  }
+  return targeted ? "targeted" : null;
+}
+
+/** Count how agent sessions ran checks: through quietloop, raw, or as single-file test runs. Reads only Bash/PowerShell command strings from Claude Code transcripts; each tool call is counted once. */
 export function adoption(sinceMs, projectsDir = path.join(homedir(), ".claude", "projects")) {
-  const out = { quietloop: 0, raw: 0, transcripts: 0 };
+  const out = { quietloop: 0, raw: 0, targeted: 0, transcripts: 0 };
   if (!existsSync(projectsDir)) return out;
-  const RAW = /\b(npm run (verify|test|lint|build|type-?check|test:integration|test:component)\b|npx (vitest|tsc|eslint)\b|tsc --noEmit|pytest\b|ruff (check|format))/;
-  const QL = /\bquietloop\b|gate\.mjs/;
+  const seen = new Set();
   const walk = (dir) => {
     for (const name of readdirSync(dir)) {
       const p = path.join(dir, name);
@@ -50,13 +78,16 @@ export function adoption(sinceMs, projectsDir = path.join(homedir(), ".claude", 
       if (!name.endsWith(".jsonl") || st.mtimeMs < sinceMs) continue;
       out.transcripts++;
       for (const line of readFileSync(p, "utf8").split("\n")) {
-        if (!line.includes('"name":"Bash"') && !line.includes('"name":"PowerShell"')) continue;
-        const ts = line.match(/"timestamp":"([^"]+)"/);
-        if (ts && Date.parse(ts[1]) < sinceMs) continue;
-        for (const m of line.matchAll(/"command":"((?:[^"\\]|\\.)*)"/g)) {
-          const cmd = m[1];
-          if (QL.test(cmd)) out.quietloop++;
-          else if (RAW.test(cmd)) out.raw++;
+        if (!line.includes('"tool_use"')) continue;
+        let entry; try { entry = JSON.parse(line); } catch { continue; }
+        if (entry.timestamp && Date.parse(entry.timestamp) < sinceMs) continue;
+        const content = entry.message?.content;
+        if (!Array.isArray(content)) continue;
+        for (const c of content) {
+          if (c?.type !== "tool_use" || (c.name !== "Bash" && c.name !== "PowerShell")) continue;
+          if (c.id) { if (seen.has(c.id)) continue; seen.add(c.id); }
+          const kind = classifyCommand(String(c.input?.command ?? ""));
+          if (kind) out[kind]++;
         }
       }
     }
@@ -125,7 +156,7 @@ export function buildReport(days = 7, opts = {}) {
   L.push(`| Reviews | ${rc("needed")} needed, ${rc("optional")} optional, ${rc("already")} skipped (already reviewed) |`);
   L.push(`| Flaky checks spotted | ${gates.filter((g) => g.flaky).length} (passed on code they had just failed on) |`);
   L.push(`| Runs in changed-files mode | ${runs.filter((r) => r.mode === "changed").length} of ${runs.length} |`);
-  L.push(`| Agent adoption | ${adopt.quietloop} check commands through quietloop, ${adopt.raw} raw (${adoptPct}%) |`);
+  L.push(`| Agent adoption | ${adopt.quietloop} check commands through quietloop, ${adopt.raw} raw (${adoptPct}%); ${adopt.targeted ?? 0} single-file test runs not counted |`);
   L.push("");
   L.push("## Per repo");
   L.push("");
@@ -142,7 +173,7 @@ export function buildReport(days = 7, opts = {}) {
   L.push("");
   L.push("Still to do before a public release, whatever the numbers: MIT licence, publish from a clean repository, `npm login`, and your go-ahead.");
   L.push("");
-  L.push(`How it is measured: tokens ≈ characters ÷ ${CHARS_PER_TOKEN}. "Without quietloop" counts the full log of each gate that ran, plus the last full log of each gate the cache skipped. "With quietloop" counts the lines it printed. Adoption counts Bash commands in Claude Code transcripts from this period.`);
+  L.push(`How it is measured: tokens ≈ characters ÷ ${CHARS_PER_TOKEN}. "Without quietloop" counts the full log of each gate that ran, plus the last full log of each gate the cache skipped. "With quietloop" counts the lines it printed. Adoption counts each Bash/PowerShell call in Claude Code transcripts from this period once, by the commands it runs (not text in quotes, heredocs or messages); E2E scripts and single-file test runs (a test-writing loop) are left out of the percentage.`);
   return L.join("\n") + "\n";
 }
 

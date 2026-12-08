@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1
+
+- **Report: honest agent adoption.** Each tool call is counted once (transcripts repeat lines, which doubled both sides). quietloop counts only when it is the command run, not when a path or `git -C` mentions it. Raw checks no longer include E2E scripts (`test:e2e`, `test:journey`) or text in quotes, heredocs and commit messages. Single-file test runs (`vitest run a.test.ts`, `pytest tests/test_x.py::t`) are shown apart and left out of the percentage.
+
 ## 0.8.0
 
 - **GitHub Action** (`uses: litsense-labs/quietloop@v0.8.0`): runs your checks on pull requests and pushes, compares the pull request with its target branch for test tampering, writes the receipt to the job summary, marks findings on the changed lines and uploads the receipt files. With `attest: true` the receipt is signed with a GitHub artifact attestation, which anyone can check with `gh attestation verify`. Check logs are never uploaded and anonymous usage counts are off inside the action.
