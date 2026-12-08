@@ -7,6 +7,7 @@ import { repoRoot, runGates, reviewScope, reviewDone, why } from "../src/gate.mj
 import { init } from "../src/init.mjs";
 import { guardCommand } from "../src/guard.mjs";
 import { receiptCommand, verifyReceiptCommand } from "../src/receipt.mjs";
+import { ciCommand } from "../src/ci.mjs";
 import { serve } from "../src/mcp.mjs";
 import { buildReport } from "../src/stats.mjs";
 import { telemetryStatus, setTelemetry, flush } from "../src/telemetry.mjs";
@@ -23,11 +24,14 @@ const HELP = `quietloop: keep the AI agent loop quiet. Cached, failures-only che
   quietloop why <gate>                         what the cache key is made of, and whether it will skip
   quietloop review-scope [--base <ref>]        write .claude/state/review.diff, say if review is needed
   quietloop review-done                        mark the current code as reviewed
-  quietloop guard [--base <ref>] [--json]      find test/check tampering (deleted or skipped tests, removed
-                                               assertions, silenced checks, weakened settings); exit 1 if any
-  quietloop receipt [--base <ref>] [--out <file>] [--json]
+  quietloop guard [--base <ref>] [--json]      find test/check tampering (deleted or skipped tests, removed or
+                                               weakened assertions, silenced checks, weakened settings); exit 1 if any
+  quietloop receipt [--base <ref>] [--out <file>] [--json | --in-toto]
                                                proof of what passed on this exact code, for a PR or CI
-  quietloop verify-receipt <receipt.json>      exit 0 only if the receipt is for this exact code
+  quietloop verify-receipt <receipt.json>      exit 0 only if the receipt (plain or in-toto) is for this exact code
+  quietloop ci [profile] [--base <ref>] [--out <dir>]
+                                               in CI: run the checks (default: full), write the receipt files;
+                                               on GitHub Actions also the job summary and annotations
   quietloop hooks [install|uninstall|status] [--settings <file>]
                                                auto-check when Claude Code finishes (default: ~/.claude/settings.json)
   quietloop init [--force] [--agents]          create .claude/gates.json from package.json / pyproject;
@@ -106,6 +110,7 @@ if (cmd === "--help" || cmd === "-h" || cmd === "help") {
   else if (cmd === "review-done") reviewDone(root);
   else if (cmd === "receipt") receiptCommand(root, args.slice(1));
   else if (cmd === "verify-receipt") verifyReceiptCommand(root, args.slice(1));
+  else if (cmd === "ci") process.exitCode = await ciCommand(root, args.slice(1));
   else if (cmd === "guard") guardCommand(root, args.slice(1), () => {
     try { return JSON.parse(readFileSync(path.join(root, ".claude", "gates.json"), "utf8")); } catch { return {}; }
   });

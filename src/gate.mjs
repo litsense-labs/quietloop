@@ -242,7 +242,10 @@ function runGate(root, name, cmd, logName = name) {
     child.stderr.on("data", onData);
     child.on("close", (code) => {
       out.end();
-      resolve({ ok: code === 0, code, secs: Math.round((Date.now() - started) / 1000), log: Buffer.concat(chunks).toString("utf8"), logPath });
+      const buf = Buffer.concat(chunks);
+      // The output's digest goes into receipts; the output itself never leaves this machine.
+      const output = { sha256: createHash("sha256").update(buf).digest("hex"), bytes: buf.length };
+      resolve({ ok: code === 0, code, secs: Math.round((Date.now() - started) / 1000), log: buf.toString("utf8"), output, logPath });
     });
   });
 }
@@ -361,7 +364,7 @@ export async function check(root, opts, out = (l) => console.log(l)) {
           state.passed[p.slot] = p.key;
           const flaky = state.failed[p.slot] === p.key;
           // Proof for `quietloop receipt`: when this full check last passed on these exact inputs.
-          if (!p.slot.includes("@")) (state.proof ??= {})[p.name] = { key: p.key, at: new Date().toISOString(), secs: r.secs, flaky: flaky || undefined };
+          if (!p.slot.includes("@")) (state.proof ??= {})[p.name] = { key: p.key, at: new Date().toISOString(), secs: r.secs, flaky: flaky || undefined, cmd: p.cmd, exit: r.code, output: r.output };
           delete state.failed[p.slot];
           const line = `  ${p.name.padEnd(pad)}  PASS ${r.secs}s${scope}${flaky ? "  FLAKY: it failed on this same code before; don't change code for it" : ""}`;
           say(line);

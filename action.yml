@@ -1,0 +1,79 @@
+name: quietloop
+description: Run your quietloop checks in CI, flag test tampering on the pull request, and keep a receipt of what passed on this exact code.
+author: Litsense
+branding:
+  icon: check-circle
+  color: green
+
+inputs:
+  profile:
+    description: The profile or gate names from .claude/gates.json to run. The receipt covers the "full" profile.
+    default: full
+  base:
+    description: Branch or commit for the tamper guard to compare with. Default is the pull request's target branch, or the commit before a push.
+    default: ""
+  working-directory:
+    description: Folder inside the repository to run in.
+    default: "."
+  artifact-name:
+    description: Name of the uploaded receipt artifact. Make it unique in a matrix.
+    default: quietloop-receipt
+  attest:
+    description: Sign the receipt with a GitHub artifact attestation. Needs the job permissions id-token write and attestations write.
+    default: "false"
+
+outputs:
+  verdict:
+    description: verified, verified-with-findings or not-verified.
+    value: ${{ steps.ci.outputs.verdict }}
+  receipt:
+    description: Path to quietloop-receipt.json.
+    value: ${{ steps.ci.outputs.receipt }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check Node.js
+      shell: bash
+      run: |
+        major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
+        if [ "$major" -lt 22 ]; then
+          echo "::error title=quietloop::quietloop needs Node.js 22 or later (found $(node --version 2>/dev/null || echo none)). Add actions/setup-node with node-version 22 or later before this step."
+          exit 2
+        fi
+
+    # Runs from the action's own checkout: quietloop has no dependencies, so nothing is installed
+    # and the version is the one pinned by the action's ref. Telemetry is off in CI.
+    - name: Run checks and write the receipt
+      id: ci
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        DO_NOT_TRACK: "1"
+        QUIETLOOP_PROFILE: ${{ inputs.profile }}
+        QUIETLOOP_BASE: ${{ inputs.base }}
+      run: |
+        set +e
+        node "$GITHUB_ACTION_PATH/bin/quietloop.mjs" ci $QUIETLOOP_PROFILE --base "$QUIETLOOP_BASE"
+        echo "exit-code=$?" >> "$GITHUB_OUTPUT"
+
+    # Only the receipt files are uploaded. Check logs never leave the runner.
+    - name: Upload the receipt
+      if: ${{ steps.ci.outputs.receipt-dir != '' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ steps.ci.outputs.receipt-dir }}
+        if-no-files-found: warn
+
+    - name: Sign the receipt
+      if: ${{ inputs.attest == 'true' && steps.ci.outputs.receipt != '' }}
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      with:
+        subject-path: ${{ steps.ci.outputs.receipt }}
+
+    - name: quietloop result
+      shell: bash
+      env:
+        CODE: ${{ steps.ci.outputs.exit-code }}
+      run: exit "${CODE:-2}"

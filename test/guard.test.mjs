@@ -40,6 +40,43 @@ test("expected value changed in an assertion", () => {
   assert.match(f[0].detail, /300.*->.*250/);
 });
 
+test("exact assertion swapped for a weak one", () => {
+  const f = check("src/pay.test.ts", ["  expect(result.amount).toBe(100);"], ["  expect(result.amount).toBeDefined();"]);
+  assert.deepEqual(ids(f), ["assert-weakened"]);
+  assert.match(f[0].detail, /toBe\(100\).*->.*toBeDefined\(\)/);
+  assert.equal(f[0].line, 1);
+  // two exact checks replaced by one weak check: both findings
+  assert.deepEqual(ids(check("src/pay.test.ts", ['  expect(result.status).toBe("APPROVED");', "  expect(result.amount).toBe(100);"], ["  expect(result).toBeDefined();"])), ["assert-removed", "assert-weakened"]);
+  // negated, called-at-all and threw-at-all forms are weak too
+  assert.deepEqual(ids(check("src/a.test.ts", ["  expect(x).toBe(0);"], ["  expect(x).not.toBe(1);"])), ["assert-weakened"]);
+  assert.deepEqual(ids(check("src/a.test.ts", ["  expect(send).toHaveBeenCalledWith(order);"], ["  expect(send).toHaveBeenCalled();"])), ["assert-weakened"]);
+  assert.deepEqual(ids(check("src/a.test.ts", ["  expect(() => pay(-1)).toThrow(RangeError);"], ["  expect(() => pay(-1)).toThrow();"])), ["assert-weakened"]);
+  assert.deepEqual(ids(check("test/a.test.mjs", ["  assert.equal(total, 3);"], ["  assert.ok(total);"])), ["assert-weakened"]);
+});
+
+test("assert-weakened in Python, Go, JUnit and xUnit", () => {
+  assert.deepEqual(ids(check("src/Pay.Tests/PayTests.cs", ["        Assert.Equal(300, total);"], ["        Assert.NotNull(total);"])), ["assert-weakened"]);
+  assert.ok(!isTest("src/Pay.cs"));
+  assert.deepEqual(ids(check("tests/test_pay.py", ["    assert total == 300"], ["    assert total"])), ["assert-weakened"]);
+  assert.deepEqual(ids(check("tests/test_pay.py", ["        self.assertEqual(r.status, 'ok')"], ["        self.assertIsNotNone(r)"])), ["assert-weakened"]);
+  assert.deepEqual(ids(check("pay/pay_test.go", ["\tassert.Equal(t, 300, total)"], ["\tassert.NotNil(t, total)"])), ["assert-weakened"]);
+  assert.deepEqual(ids(check("src/PayTest.java", ["    assertEquals(300, total);"], ["    assertNotNull(total);"])), ["assert-weakened"]);
+});
+
+test("assert-weakened: no finding for exact changes, added checks or a compare inside a weak form", () => {
+  // a new value keeps the check exact: that is expected-changed only
+  assert.deepEqual(ids(check("src/a.test.ts", ["  expect(total).toBe(300);"], ["  expect(total).toBe(250);"])), ["expected-changed"]);
+  // adding a weak check without losing an exact one is fine
+  assert.deepEqual(ids(check("src/a.test.ts", [], ["  expect(user).toBeDefined();"])), []);
+  assert.deepEqual(ids(check("src/a.test.ts", ["  expect(total).toBe(300);"], ["  expect(total).toBe(300);", "  expect(user).toBeDefined();"])), []);
+  // a weak form that still compares a value counts as exact
+  assert.deepEqual(ids(check("tests/test_a.py", ["        self.assertEqual(x, 3)"], ["        self.assertTrue(x == 3)"])), []);
+  // the same swap outside a test file is not looked at
+  assert.deepEqual(ids(check("src/a.ts", ["  expect(x).toBe(1);"], ["  expect(x).toBeDefined();"])), []);
+  // a weak line that only moved, plus a removed exact line, is assert-removed only
+  assert.deepEqual(ids(check("src/a.test.ts", ["  expect(x).toBe(1);", "  expect(y).toBeDefined();"], ["    expect(y).toBeDefined();"])), ["assert-removed"]);
+});
+
 test("suppressions: real directives only, not prose or code that mentions them", () => {
   assert.deepEqual(ids(check("src/a.ts", [], ["  // eslint-disable-next-line no-explicit-any", "  // @ts-ignore", "x = 1  # noqa: E501"])), ["suppression-added", "suppression-added", "suppression-added"]);
   assert.deepEqual(ids(check("src/a.ts", [], ["  // explains why eslint-disable is bad", 'const re = /@ts-ignore/;'])), []);

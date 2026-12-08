@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0
+
+- **GitHub Action** (`uses: litsense-labs/quietloop@v0.8.0`): runs your checks on pull requests and pushes, compares the pull request with its target branch for test tampering, writes the receipt to the job summary, marks findings on the changed lines and uploads the receipt files. With `attest: true` the receipt is signed with a GitHub artifact attestation, which anyone can check with `gh attestation verify`. Check logs are never uploaded and anonymous usage counts are off inside the action.
+- **`quietloop ci`**: the same for any CI system. It runs the checks, writes `quietloop-receipt.json`, `.intoto.json` and `.md`, and exits 1 when a check fails (or when findings block).
+- **Receipt v2**: each check records its command, exit code and a SHA-256 digest of its output, and the receipt records where it ran (quietloop, Node.js, OS, CI run). `quietloop receipt --in-toto` writes an in-toto Statement v1 whose subject is the git tree. `verify-receipt` reads v1, v2 and in-toto receipts.
+- **Tamper guard `assert-weakened`**: flags an exact assertion swapped for a weak one, such as `toBe(100)` → `toBeDefined()`, `toHaveBeenCalledWith(x)` → `toHaveBeenCalled()`, `assertEqual` → `assertTrue`, `assert.Equal` → `assert.NotNil`. Works for JavaScript/TypeScript, Python, Go, Java and C#.
+- A receipt with findings but all checks green now says "To review" instead of "Not verified because".
+
 ## 0.7.0
 
 - **Tamper guard** (`quietloop guard`): finds changes that make checks pass without fixing anything: deleted or skipped tests, removed assertions, changed expected values, silenced lint/type checks, weakened check settings, edits to test scripts and gate config. Shown as warnings after every run; `"guard": { "block": true }` makes them fail the run. In the Claude Code auto-check, findings that are new in the agent's turn block once.

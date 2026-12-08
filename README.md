@@ -30,8 +30,9 @@ RESULT: FAIL (integration)
 - **Parallel steps.** Independent checks run together; the run stops after the first failing step.
 - **Changed-files mode.** While iterating, lint and test only what changed.
 - **Flaky detection.** A check that passes on inputs it just failed on is flagged, so agents do not "fix" working code.
-- **Tamper guard.** Flags deleted or skipped tests, removed assertions, changed expected values, new lint/type suppressions and weakened check settings.
-- **Verification receipt.** A short report of what passed on exactly this code, for a pull request, with a command that proves it matches the code.
+- **Tamper guard.** Flags deleted or skipped tests, removed or weakened assertions, changed expected values, new lint/type suppressions and weakened check settings.
+- **Verification receipt.** A short report of what passed on exactly this code, for a pull request, with each command, its exit code and an output digest. Also available as an in-toto statement, and comes with a command that proves the receipt matches the code.
+- **GitHub Action.** Runs the checks on every pull request, marks tamper findings on the changed lines, puts the receipt in the job summary and can sign it with a GitHub artifact attestation.
 - **Any agent.** Rules for `AGENTS.md` (Codex, Cursor, Gemini CLI, Copilot and others) and a built-in MCP server.
 - **Agent auto-check.** An optional Claude Code hook runs the checks when the agent finishes a turn and sends failures back to it, with a hard limit of three rounds.
 - **Review scoping.** Prepares a single diff file and says whether a review is needed, based on the paths you mark as sensitive.
@@ -73,8 +74,9 @@ quietloop full                 # runs everything; use before a commit
 | `quietloop review-scope [--base <branch>]` | Write `.claude/state/review.diff` and report whether a review is needed |
 | `quietloop review-done` | Mark the current code as reviewed |
 | `quietloop guard [--base <branch>] [--json]` | List possible test or check tampering; exit code 1 if any |
-| `quietloop receipt [--base <branch>] [--out file] [--json]` | Proof of what passed on exactly this code |
-| `quietloop verify-receipt <receipt.json>` | Exit 0 only if the receipt was made for the current code |
+| `quietloop receipt [--base <branch>] [--out file] [--json \| --in-toto]` | Proof of what passed on exactly this code |
+| `quietloop verify-receipt <receipt.json>` | Exit 0 only if the receipt (plain or in-toto) was made for the current code |
+| `quietloop ci [profile] [--base <branch>] [--out dir]` | For CI: run the checks (default `full`) and write the receipt files; on GitHub Actions also the job summary and annotations |
 | `quietloop init --agents` | Add the quietloop rules to `AGENTS.md` (and `CLAUDE.md` if present) |
 | `quietloop mcp` | Start the MCP server (stdio) |
 | `quietloop report [--days N] [--out file]` | Local report of time and tokens saved |
@@ -141,6 +143,7 @@ After every run, quietloop compares your changes with the last commit and report
 | `assert-removed` | a test file lost `expect(...)` or `assert` lines |
 | `test-skipped` | `it.skip(`, `describe.only(`, `@pytest.mark.skip` added |
 | `expected-changed` | `expect(total).toBe(300)` became `toBe(250)` |
+| `assert-weakened` | `expect(total).toBe(300)` became `expect(total).toBeDefined()`, `assertEqual` became `assertTrue`, `toHaveBeenCalledWith(x)` became `toHaveBeenCalled()` |
 | `suppression-added` | `// eslint-disable-next-line`, `// @ts-ignore`, `# noqa`, `# type: ignore` added |
 | `config-weakened` | `"strict": false`, a lint rule set to `"off"`, `continue-on-error: true`, `\|\| true` |
 | `test-script-changed` / `gates-config-changed` | the commands that define "green" were edited |
@@ -154,7 +157,7 @@ With the Claude Code auto-check installed, findings that are new in the agent's 
 ```text
 ### quietloop verification receipt: VERIFIED
 
-Code: tree `246fdd8034a1` on commit `26de3d4e92` · quietloop 0.7.0 · node v22.16.0
+Code: tree `246fdd8034a1` on commit `26de3d4e92` · quietloop 0.8.0 · node v22.16.0 · checked on a local machine
 
 | Check | On this exact code | Passed at (UTC) | Time |
 |---|---|---|---|
@@ -162,10 +165,56 @@ Code: tree `246fdd8034a1` on commit `26de3d4e92` · quietloop 0.7.0 · node v22.
 | test | pass | 2026-12-07 13:10 | 10s |
 | build | pass | 2026-12-07 13:11 | 35s |
 
-Tamper guard vs main: no deleted or skipped tests, removed assertions, silenced checks or weakened settings.
+Tamper guard vs main: no deleted or skipped tests, removed or weakened assertions, silenced checks or weakened settings.
 ```
 
-`quietloop receipt` lists each gate of the `full` profile and whether it passed on exactly the current code. A check that passed before the code changed shows as "not run". Paste it into a pull request, or save it with `--json --out receipt.json`; `quietloop verify-receipt receipt.json` exits 0 only when the receipt matches the code it is run on. A receipt is evidence, not authority: for a hard gate, run the checks in CI.
+`quietloop receipt` lists each gate of the `full` profile and whether it passed on exactly the current code. A check that passed before the code changed shows as "not run". Paste it into a pull request, or save it with `--json --out receipt.json`; `quietloop verify-receipt receipt.json` exits 0 only when the receipt matches the code it is run on.
+
+The JSON receipt (`"receipt": 2`) records, per check, the command, its exit code and a SHA-256 digest of its output (the output itself stays on disk), plus where it ran: quietloop and Node.js versions, operating system, and the CI run if there was one. `--in-toto` writes the same receipt as an [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) with predicate type `https://github.com/litsense-labs/quietloop/receipt/v2`. Its subject is the git tree, plus the commit when nothing was uncommitted. `verify-receipt` accepts both forms.
+
+A receipt is evidence, not authority: anyone can edit a JSON file, and a run on a developer's machine can't prove itself. For evidence that someone else can check, run quietloop in CI and sign the receipt there (see below).
+
+## GitHub Action
+
+```yaml
+name: quietloop
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  quietloop:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write       # only for attest: true
+      attestations: write   # only for attest: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0    # the tamper guard compares with the target branch
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - uses: litsense-labs/quietloop@v0.8.0
+        with:
+          attest: true
+```
+
+The action runs the `full` profile from your `.claude/gates.json` and checks the pull request for tampering against its target branch (on a push, against the previous commit). It then:
+
+- writes the receipt into the job summary;
+- marks each tamper finding as a warning on the changed line, or as an error when `"guard": { "block": true }` is set;
+- uploads `quietloop-receipt.json`, `.intoto.json` and `.md` as an artifact. Check logs are never uploaded;
+- with `attest: true`, signs the receipt with a [GitHub artifact attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations). Anyone can then check that the receipt came from your workflow, unchanged: `gh attestation verify quietloop-receipt.json -R owner/repo`. Attestations are available for public repositories; private repositories may need GitHub Enterprise Cloud.
+
+Inputs: `profile` (default `full`), `base`, `working-directory`, `artifact-name` (make it unique per matrix job), `attest` (default `false`). Outputs: `verdict` (`verified`, `verified-with-findings` or `not-verified`) and `receipt` (the receipt's path). The job fails when a check fails, or when there are findings and the guard is set to block. Anonymous usage statistics are off inside the action.
+
+To make it a merge requirement, add the job as a required status check in your branch protection rules. Don't put path filters on that workflow: when a pull request skips a required workflow, GitHub leaves the check waiting forever. Add build output and other generated files to `.gitignore`, so the receipt's tree is the code you committed.
+
+Other CI systems can run `npx quietloop ci` and keep the files it writes.
 
 ## Using with AI agents
 

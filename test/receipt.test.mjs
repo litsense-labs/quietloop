@@ -16,7 +16,7 @@ function repo(gates) {
   const sh = (...a) => spawnSync("git", a, { cwd: dir });
   sh("init", "-q"); sh("config", "user.email", "t@example.com"); sh("config", "user.name", "t");
   mkdirSync(path.join(dir, ".claude")); mkdirSync(path.join(dir, "src"));
-  writeFileSync(path.join(dir, ".gitignore"), ".claude/state/\nreceipt.json\n");
+  writeFileSync(path.join(dir, ".gitignore"), ".claude/state/\nreceipt*.json\n");
   writeFileSync(path.join(dir, ".claude", "gates.json"), JSON.stringify({ gates, profiles: { quick: Object.keys(gates), full: Object.keys(gates) } }));
   writeFileSync(path.join(dir, "src", "a.ts"), "export const a = 1;\n");
   writeFileSync(path.join(dir, "src", "a.test.ts"), 'it("a", () => {\n  expect(a).toBe(1);\n});\n');
@@ -85,5 +85,89 @@ test("verify-receipt: matches only the exact code it was made for", () => {
     assert.equal(bad.status, 1);
     assert.match(bad.stdout, /RECEIPT MISMATCH/);
     assert.equal(cli(dir, "verify-receipt", "nope.json").status, 2);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+const LOCAL = { ...ENV, GITHUB_ACTIONS: "", CI: "" };
+const cliEnv = (dir, env, ...args) => spawnSync(process.execPath, [BIN, ...args], { cwd: dir, encoding: "utf8", env });
+
+test("receipt v2: each pass carries its command, exit code and output digest, plus where it ran", () => {
+  const dir = repo({ lint: 'node -e "console.log(1)"' });
+  try {
+    assert.equal(cliEnv(dir, LOCAL, "full").status, 0);
+    const r = JSON.parse(cliEnv(dir, LOCAL, "receipt", "--json").stdout);
+    assert.equal(r.receipt, 2);
+    const [c] = r.checks;
+    assert.equal(c.command, 'node -e "console.log(1)"');
+    assert.equal(c.exit, 0);
+    assert.match(c.output.sha256, /^[0-9a-f]{64}$/);
+    assert.ok(c.output.bytes > 0);
+    assert.match(r.environment.quietloop, /^\d+\.\d+\.\d+/);
+    assert.equal(r.environment.os, `${process.platform}-${process.arch}`);
+    assert.equal(r.environment.ci, null);
+    assert.match(cliEnv(dir, LOCAL, "receipt").stdout, /checked on a local machine/);
+    const gh = { ...LOCAL, GITHUB_ACTIONS: "true", GITHUB_RUN_ID: "42", GITHUB_REPOSITORY: "o/r" };
+    const ci = JSON.parse(cliEnv(dir, gh, "receipt", "--json").stdout).environment.ci;
+    assert.deepEqual([ci.provider, ci.runId, ci.repository], ["github-actions", "42", "o/r"]);
+    const md = cliEnv(dir, gh, "receipt").stdout;
+    assert.match(md, /checked on GitHub Actions run 42 \(o\/r\)/);
+    assert.match(md, /lint: `node -e "console.log\(1\)"` · exit 0 · output sha256/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("receipt v2: proof saved by an older version shows unknown evidence as null, not made up", () => {
+  const dir = repo({ lint: "node -e 0" });
+  try {
+    cli(dir, "full");
+    const file = path.join(dir, ".claude", "state", "gates.json");
+    const state = JSON.parse(readFileSync(file, "utf8"));
+    for (const p of Object.values(state.proof)) { delete p.cmd; delete p.exit; delete p.output; }
+    writeFileSync(file, JSON.stringify(state));
+    const r = json(dir);
+    assert.equal(r.verdict, "verified");
+    assert.equal(r.checks[0].exit, null);
+    assert.equal(r.checks[0].output, null);
+    assert.equal(cli(dir, "receipt").status, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("in-toto statement: git tree subject, commit subject only for committed code", () => {
+  const dir = repo({ lint: "node -e 0" });
+  try {
+    cli(dir, "full");
+    const s = JSON.parse(cli(dir, "receipt", "--in-toto").stdout);
+    assert.equal(s._type, "https://in-toto.io/Statement/v1");
+    assert.equal(s.predicateType, "https://github.com/litsense-labs/quietloop/receipt/v2");
+    assert.equal(s.predicate.receipt, 2);
+    assert.deepEqual(s.subject.map((x) => x.name), ["git-tree", "git-commit"]);
+    assert.equal(s.subject[0].digest.gitTree, s.predicate.code.tree);
+    assert.equal(s.subject[1].digest.gitCommit, s.predicate.code.commit);
+    writeFileSync(path.join(dir, "src", "a.ts"), "export const a = 5;\n");
+    const dirty = JSON.parse(cli(dir, "receipt", "--in-toto").stdout);
+    assert.deepEqual(dirty.subject.map((x) => x.name), ["git-tree"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("verify-receipt reads v1, v2 and in-toto receipts, and refuses a statement whose subject and receipt disagree", () => {
+  const dir = repo({ lint: "node -e 0" });
+  try {
+    cli(dir, "full");
+    assert.equal(cli(dir, "receipt", "--in-toto", "--out", "receipt.intoto.json").status, 0);
+    assert.equal(cli(dir, "receipt", "--json", "--out", "receipt.json").status, 0);
+    const v2 = JSON.parse(readFileSync(path.join(dir, "receipt.json"), "utf8"));
+    writeFileSync(path.join(dir, "receipt-v1.json"), JSON.stringify({ receipt: 1, code: { tree: v2.code.tree }, verdict: "verified" }));
+    for (const f of ["receipt.json", "receipt.intoto.json", "receipt-v1.json"]) {
+      const r = cli(dir, "verify-receipt", f);
+      assert.equal(r.status, 0, `${f}: ${r.stdout}${r.stderr}`);
+      assert.match(r.stdout, /RECEIPT MATCHES/);
+    }
+    const st = JSON.parse(readFileSync(path.join(dir, "receipt.intoto.json"), "utf8"));
+    st.subject[0].digest.gitTree = "0".repeat(40);
+    writeFileSync(path.join(dir, "receipt-bad.json"), JSON.stringify(st));
+    const bad = cli(dir, "verify-receipt", "receipt-bad.json");
+    assert.equal(bad.status, 2);
+    assert.match(bad.stderr, /subject does not match/);
+    writeFileSync(path.join(dir, "src", "a.ts"), "export const a = 9;\n");
+    assert.match(cli(dir, "verify-receipt", "receipt.intoto.json").stdout, /RECEIPT MISMATCH/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

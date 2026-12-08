@@ -1,0 +1,4 @@
+{
+  "gates": { "test": "node --test" },
+  "profiles": { "quick": ["test"], "full": ["test"] }
+}

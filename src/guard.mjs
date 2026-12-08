@@ -4,6 +4,7 @@
 //   assert-removed     a test file lost assertions
 //   test-skipped       a test was skipped or focused (.skip, .only, xit, @pytest.mark.skip, ...)
 //   expected-changed   an assertion kept its shape but its expected value changed
+//   assert-weakened    an exact assertion (a value) was swapped for a weak one (defined, truthy, was called)
 //   suppression-added  a lint or type check was silenced (eslint-disable, @ts-ignore, noqa, ...)
 //   config-weakened    a check setting was relaxed (strict off, rule off, continue-on-error, || true, ...)
 //   test-script-changed / gates-config-changed   the commands that define "green" were edited
@@ -19,6 +20,7 @@ export const DEFAULT_TEST_GLOBS = [
   "**/*_test.py",
   "**/*_test.go",
   "**/*Test.{java,kt}",
+  "**/*{Test,Tests}.cs",
   "test/**",
   "tests/**",
   "e2e/**",
@@ -40,6 +42,34 @@ const WEAKEN = [
   /--passWithNoTests|--no-verify|-x\s+test|--exit-zero|--ignore-errors/,
   /\bset\s+\+e\b/,
   /fail_under\s*=\s*0\b|"?--cov-fail-under"?\s*[= ]\s*0\b/,
+];
+
+// Assertion strength, for assert-weakened. WEAK is checked first: it only shows that something exists, is truthy,
+// was called or threw at all. EXACT pins a value. Lines in neither table are not counted either way.
+const WEAK = [
+  /\.(toBeDefined|toBeTruthy|toBeFalsy|toHaveBeenCalled|toThrow|toThrowError)\s*\(\s*\)/,
+  /\.not\.\w+\s*\(/, // a negated matcher rules out one value only
+  /\.toBeInstanceOf\s*\(|\bexpect\.(anything|any)\s*\(/,
+  /\.(?:to|should)\.(?:be\.)?(?:exist|ok|true)\b|\.(?:to|should)\.not\.(?:be\.)?(?:null|undefined|empty)\b/, // chai
+  /(^|[^.\w])assert\s*\(|\bassert\.(ok|notEqual|notStrictEqual|notDeepEqual|notDeepStrictEqual|exists|isOk|isDefined|isNotNull|isTrue|isFalse)\s*\(/,
+  /\bt\.(truthy|falsy|true|false|pass|notThrows|not)\s*\(/, // ava
+  /\bassert(True|False|IsNotNone|IsInstance|NotEqual|NotNull|DoesNotThrow)\s*\(/, // unittest, JUnit
+  /\bassertThat\s*\(.*\b(notNullValue|anything|instanceOf|isA)\s*\(/, // Hamcrest
+  /\b(assert|require)\.(NotNil|True|False|NotEmpty|NotZero|NoError|Error)f?\s*\(/, // Go testify
+  /\bExpect\(.*\.(NotTo|ToNot|ShouldNot)\(\s*(BeNil|BeZero|BeEmpty)\s*\(|\bExpect\(.*\.(To|Should)\(\s*(BeTrue|BeFalse|Succeed|HaveOccurred)\s*\(/, // Gomega
+  /\bAssert\.(NotNull|True|False|IsNotNull|IsTrue|IsFalse|NotEmpty|IsType|IsAssignableFrom)\s*\(/, // xUnit, NUnit
+  /^\s*assert\s+(?!.*(==|[<>]|\bin\b|\bis None\b))\S/, // Python: assert of a bare value
+];
+const EXACT = [
+  /\.(toBe|toEqual|toStrictEqual|toMatchObject|toHaveLength|toHaveProperty|toContain|toContainEqual|toMatch|toBeCloseTo|toHaveBeenCalledWith|toHaveBeenLastCalledWith|toHaveBeenNthCalledWith|toHaveBeenCalledTimes|toThrow|toThrowError|toMatchSnapshot|toMatchInlineSnapshot|toBeNull|toBeUndefined|toBeNaN|toBeGreaterThan|toBeLessThan|toBeGreaterThanOrEqual|toBeLessThanOrEqual)\s*\(/,
+  /\.(?:to|should)\.(?:deep\.)?(?:equal|eql|include|members|have\.(?:length|lengthOf|property|members)|be\.(?:above|below|closeTo|within))\s*\(/, // chai
+  /\bassert\.(equal|strictEqual|deepEqual|deepStrictEqual|match|throws|rejects|include|lengthOf|sameMembers)\s*\(/,
+  /\bt\.(is|deepEqual|like|regex|throws|throwsAsync|snapshot)\s*\(/, // ava
+  /\bassert(Equal|Equals|DictEqual|ListEqual|CountEqual|AlmostEqual|Raises|RaisesRegex|Regex|In|IsNone|SetEqual|TupleEqual|SequenceEqual|ArrayEquals|IterableEquals|Throws|Same|That)\s*\(/, // unittest, JUnit
+  /\b(assert|require)\.(Equal|EqualValues|Exactly|Len|Contains|ElementsMatch|JSONEq|ErrorIs|ErrorAs|EqualError|Nil|Zero|Empty|InDelta)f?\s*\(/, // Go testify
+  /\bExpect\(.*\.(To|Should)\(\s*(Equal|BeEquivalentTo|HaveLen|ConsistOf|ContainElement|MatchError|BeNumerically)\s*\(/, // Gomega
+  /\bAssert\.(Equal|StrictEqual|Equivalent|Same|Throws|ThrowsAsync|Contains|Null|Empty|AreEqual|AreSame|Single|That)\s*\(/, // xUnit, NUnit
+  /^\s*assert\s+.*(==|[<>]|\bin\b|\bis None\b)/, // Python: assert of a comparison
 ];
 
 const sha = (s) => createHash("sha1").update(s).digest("hex").slice(0, 12);
@@ -80,6 +110,12 @@ export function parseDiff(text) {
 /** Literal-free shape of a line, so `expect(x).toBe(3)` and `expect(x).toBe(4)` look the same. */
 const shape = (s) => s.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "S").replace(/\b\d+(\.\d+)?\b/g, "N").replace(/\b(true|false|null|undefined|None|True|False)\b/g, "L").replace(/\s+/g, "");
 const isComment = (s) => /^\s*(\/\/|#|\*|\/\*)/.test(s);
+/** "exact", "weak" or null. A weak form that compares (`assertTrue(a == b)`, `t.true(x === 3)`) counts as exact. */
+export function strength(s) {
+  if (isComment(s)) return null;
+  if (WEAK.some((re) => re.test(s))) return /==/.test(s) ? "exact" : "weak";
+  return EXACT.some((re) => re.test(s)) ? "exact" : null;
+}
 
 /** Pure analysis, for tests: `files` from parseDiff, `deleted` paths, `isTest(path)`. */
 export function analyze(files, deleted, isTest) {
@@ -101,6 +137,17 @@ export function analyze(files, deleted, isTest) {
         if (!ASSERT.test(l.text)) continue;
         const was = before.get(shape(l.text));
         if (was !== undefined && was !== l.text.trim()) add("expected-changed", file, l.line, `${was.slice(0, 70)} -> ${l.text.trim().slice(0, 70)}`);
+      }
+      // Fewer exact assertions and more weak ones: `toBe(100)` became `toBeDefined()`. Lines that only moved cancel out.
+      const of = (list, kind) => list.filter((l) => strength(l.text) === kind);
+      const exactOut = of(removed, "exact"), exactIn = of(added, "exact");
+      const weakOut = of(removed, "weak"), weakIn = of(added, "weak");
+      if (exactOut.length > exactIn.length && weakIn.length > weakOut.length) {
+        const keptExact = new Set(exactIn.map((l) => l.text.trim()));
+        const movedWeak = new Set(weakOut.map((l) => l.text.trim()));
+        const e = exactOut.find((l) => !keptExact.has(l.text.trim())) ?? exactOut[0];
+        const w = weakIn.find((l) => !movedWeak.has(l.text.trim())) ?? weakIn[0];
+        add("assert-weakened", file, w.line, `${e.text.trim().slice(0, 70)} -> ${w.text.trim().slice(0, 70)}`);
       }
     }
     const removedSuppress = new Set(removed.filter((l) => SUPPRESS.test(l.text)).map((l) => l.text.trim()));

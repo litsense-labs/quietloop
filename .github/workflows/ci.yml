@@ -27,3 +27,25 @@ jobs:
       - run: npm test
         env:
           DO_NOT_TRACK: "1"
+
+  # quietloop checks itself through its own GitHub Action, the same way users run it.
+  # The receipt is signed on pushes to master of the public repository: attestations are free there,
+  # and pull requests from forks don't get the id-token permission.
+  action:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: git config --global user.email "ci@example.com" && git config --global user.name "ci"
+      - uses: ./
+        with:
+          attest: ${{ github.event_name == 'push' && !github.event.repository.private }}
