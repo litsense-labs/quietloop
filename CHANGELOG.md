@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1
+
+- Documentation: the README is rewritten as a complete guide (configuration, adapters, receipts and verdicts, the policy pin, the GitHub Action inputs and outputs, the security model and troubleshooting). No code changes.
+
 ## 0.9.0
 
 quietloop becomes a small workflow engine for checks. Existing `.claude/gates.json` files keep working and run on the same engine.

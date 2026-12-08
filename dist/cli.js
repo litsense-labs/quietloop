@@ -1,4 +1,4 @@
-// quietloop 0.9.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.9.1: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
@@ -8,22 +8,22 @@ import {
   stop,
   turnStart,
   uninstallHooks
-} from "./chunks/chunk-Q32RSA2B.js";
+} from "./chunks/chunk-WLQIU5FA.js";
 import {
   init
-} from "./chunks/chunk-RBKS4M6Q.js";
+} from "./chunks/chunk-IPNI7PSB.js";
 import {
   serve
-} from "./chunks/chunk-LLMGWGDW.js";
-import "./chunks/chunk-J4HGE3WA.js";
+} from "./chunks/chunk-B2VBBJCK.js";
+import "./chunks/chunk-LFPDOTXH.js";
 import {
   ciCommand
-} from "./chunks/chunk-QU6TGL35.js";
+} from "./chunks/chunk-PYNPF6LL.js";
 import {
   importCommand,
   receiptCommand,
   verifyReceiptCommand
-} from "./chunks/chunk-KVKUQDZH.js";
+} from "./chunks/chunk-2OGX5JGI.js";
 import {
   detectCommand,
   policyCommand,
@@ -31,7 +31,7 @@ import {
   statusCommand,
   validateCommand,
   workflowsCommand
-} from "./chunks/chunk-NKYPXXDQ.js";
+} from "./chunks/chunk-J5G2JT53.js";
 import {
   guardCommand,
   repoRoot,
@@ -39,29 +39,29 @@ import {
   reviewScope,
   runGates,
   why
-} from "./chunks/chunk-FL7JLOEM.js";
-import "./chunks/chunk-CPYIKZAY.js";
-import "./chunks/chunk-UOWO6YAJ.js";
+} from "./chunks/chunk-UFXBC33F.js";
+import "./chunks/chunk-NA337HZB.js";
+import "./chunks/chunk-JW75JUQN.js";
 import {
   flush,
   setTelemetry,
   telemetryStatus
-} from "./chunks/chunk-OGLTZ7T5.js";
+} from "./chunks/chunk-UOLOUQWV.js";
 import {
   buildReport
-} from "./chunks/chunk-U3N5PP2S.js";
+} from "./chunks/chunk-UZLSDCLI.js";
 import {
   VERSION,
   packageRoot
-} from "./chunks/chunk-UI3MV2WT.js";
+} from "./chunks/chunk-RHRTBND5.js";
 import {
   rawGuardConfig
-} from "./chunks/chunk-HUX55JOY.js";
-import "./chunks/chunk-UMP2OK37.js";
-import "./chunks/chunk-GO653ORI.js";
-import "./chunks/chunk-GKS3ZY5X.js";
-import "./chunks/chunk-FRVKSWLW.js";
-import "./chunks/chunk-DL6CI7NL.js";
+} from "./chunks/chunk-V4UMUTNM.js";
+import "./chunks/chunk-YYDY5RET.js";
+import "./chunks/chunk-6WVJVLQL.js";
+import "./chunks/chunk-QAPKQD5N.js";
+import "./chunks/chunk-QSGZTHU6.js";
+import "./chunks/chunk-CILVSUOC.js";
 
 // src/cli.ts
 import { writeFileSync, mkdirSync, copyFileSync } from "node:fs";

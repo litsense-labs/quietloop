@@ -284,7 +284,7 @@ With the Claude Code auto-check installed, findings that are new in the agent's 
 ```text
 ### quietloop verification receipt: VERIFIED
 
-Code: tree `246fdd8034a1` on commit `26de3d4e92` · quietloop 0.9.0 · node v22.16.0 · checked on a local machine
+Code: tree `246fdd8034a1` on commit `26de3d4e92` · quietloop 0.9.1 · node v22.16.0 · checked on a local machine
 Workflow: full (`7a01c3d9e2f4`) · config quietloop.yml · policy pinned and matching
 
 | Check | On this exact code | Evidence | When (UTC) | Time |
@@ -354,7 +354,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - uses: litsense-labs/quietloop@v0.9.0
+      - uses: litsense-labs/quietloop@v0.9.1
         with:
           attest: true
           policy: ${{ vars.QUIETLOOP_POLICY }}   # optional
