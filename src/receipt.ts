@@ -96,6 +96,15 @@ function receiptJobs(p: Project, workflow?: string): { name: string; jobs: strin
   return { name, jobs: [...listed, ...[...all].filter((n) => !listed.includes(n))] };
 }
 
+/** The verdict follows from the checks, the pin state and the findings alone, so a reader can recompute it from a receipt. */
+export function verdictOf(checks: ReceiptCheck[], pin: "none" | "match" | "mismatch", tamperCount: number): Verdict {
+  const required = checks.filter((c) => c.mandatory);
+  const allPass = required.length > 0 && required.every((c) => c.result === "pass");
+  const claimed = required.filter((c) => c.result === "pass" && c.evidence === "claimed");
+  return !allPass || pin === "mismatch" ? "not-verified"
+    : tamperCount ? "verified-with-findings" : claimed.length ? "verified-with-claims" : "verified";
+}
+
 /** The receipt as data. Pure apart from reading git, the config, quietloop's saved state and the environment. */
 export function buildReceipt(root: string, { base: ref, workflow }: { base?: string; workflow?: string } = {}): Receipt {
   const project = loadProject(root);
@@ -136,7 +145,6 @@ export function buildReceipt(root: string, { base: ref, workflow }: { base?: str
   const head = git(root, ["rev-parse", "HEAD"]);
   const dirty = git(root, ["status", "--porcelain"]).length > 0;
   const required = checks.filter((c) => c.mandatory);
-  const allPass = required.length > 0 && required.every((c) => c.result === "pass");
   const claimed = required.filter((c) => c.result === "pass" && c.evidence === "claimed");
   const reasons = [
     ...(pin.state === "mismatch" ? [`the check config is not the pinned one (pinned ${pin.expected!.slice(0, 12)}, now ${pin.fingerprint.slice(0, 12)})`] : []),
@@ -145,8 +153,7 @@ export function buildReceipt(root: string, { base: ref, workflow }: { base?: str
     ...checks.filter((c) => !c.mandatory && c.result === "fail").map((c) => `optional ${c.name} failed`),
     ...(tamper.length ? [`${tamper.length} tamper finding(s) to review`] : []),
   ];
-  const verdict: Verdict = !allPass || pin.state === "mismatch" ? "not-verified"
-    : tamper.length ? "verified-with-findings" : claimed.length ? "verified-with-claims" : "verified";
+  const verdict = verdictOf(checks, pin.state, tamper.length);
   return {
     receipt: 3,
     tool: `quietloop ${VERSION}`,
@@ -270,6 +277,13 @@ export function verifyReceiptCommand(root: string, args: string[]): void {
   const tree = snapshot(root).tree;
   if (claimed !== tree) {
     console.log(`RECEIPT MISMATCH: the receipt is for tree ${String(claimed).slice(0, 12)}, this code is ${tree.slice(0, 12)}.`);
+    process.exit(1);
+  }
+  // A receipt is not signed, so its stored verdict is only a claim: recompute it from the receipt's own checks.
+  const recomputed = Array.isArray(r.checks) ? verdictOf(r.checks, r.policy?.pin ?? "none", Array.isArray(r.tamper) ? r.tamper.length : 0) : null;
+  // Receipts from 0.7 and earlier (version 1) carry no checks to recompute from; later versions must.
+  if ((recomputed !== null || Number(r.receipt) >= 2) && recomputed !== r.verdict) {
+    console.log(`RECEIPT INCONSISTENT: it says ${String(r.verdict)}, but its own checks, pin state and findings give ${String(recomputed)}. It was edited or is damaged.`);
     process.exit(1);
   }
   const claimedChecks = (r.checks ?? []).filter((c) => c.evidence === "claimed").map((c) => c.name);

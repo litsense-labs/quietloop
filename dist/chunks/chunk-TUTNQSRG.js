@@ -1,4 +1,4 @@
-// quietloop 0.10.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.11.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
@@ -7,21 +7,21 @@ import {
   loadState,
   saveState,
   snapshot
-} from "./chunk-DU265TDM.js";
+} from "./chunk-2CZ5VVC6.js";
 import {
   pinStatus,
   workflowFingerprint
-} from "./chunk-YHQUICSZ.js";
+} from "./chunk-DGEYKQR5.js";
 import {
   VERSION
-} from "./chunk-AUN4KBRI.js";
+} from "./chunk-XBCIWLNK.js";
 import {
   loadProject,
   sha256
-} from "./chunk-MY4WAFOK.js";
+} from "./chunk-4AINSUAK.js";
 import {
   readJUnit
-} from "./chunk-PP3IMU3B.js";
+} from "./chunk-TOHS4GT2.js";
 
 // src/receipt.ts
 import { execFileSync } from "node:child_process";
@@ -66,6 +66,12 @@ function receiptJobs(p, workflow) {
   listed.forEach(add);
   return { name, jobs: [...listed, ...[...all].filter((n) => !listed.includes(n))] };
 }
+function verdictOf(checks, pin, tamperCount) {
+  const required = checks.filter((c) => c.mandatory);
+  const allPass = required.length > 0 && required.every((c) => c.result === "pass");
+  const claimed = required.filter((c) => c.result === "pass" && c.evidence === "claimed");
+  return !allPass || pin === "mismatch" ? "not-verified" : tamperCount ? "verified-with-findings" : claimed.length ? "verified-with-claims" : "verified";
+}
 function buildReceipt(root, { base: ref, workflow } = {}) {
   const project = loadProject(root);
   const snap = snapshot(root);
@@ -106,7 +112,6 @@ function buildReceipt(root, { base: ref, workflow } = {}) {
   const head = git(root, ["rev-parse", "HEAD"]);
   const dirty = git(root, ["status", "--porcelain"]).length > 0;
   const required = checks.filter((c) => c.mandatory);
-  const allPass = required.length > 0 && required.every((c) => c.result === "pass");
   const claimed = required.filter((c) => c.result === "pass" && c.evidence === "claimed");
   const reasons = [
     ...pin.state === "mismatch" ? [`the check config is not the pinned one (pinned ${pin.expected.slice(0, 12)}, now ${pin.fingerprint.slice(0, 12)})`] : [],
@@ -115,7 +120,7 @@ function buildReceipt(root, { base: ref, workflow } = {}) {
     ...checks.filter((c) => !c.mandatory && c.result === "fail").map((c) => `optional ${c.name} failed`),
     ...tamper.length ? [`${tamper.length} tamper finding(s) to review`] : []
   ];
-  const verdict = !allPass || pin.state === "mismatch" ? "not-verified" : tamper.length ? "verified-with-findings" : claimed.length ? "verified-with-claims" : "verified";
+  const verdict = verdictOf(checks, pin.state, tamper.length);
   return {
     receipt: 3,
     tool: `quietloop ${VERSION}`,
@@ -248,6 +253,11 @@ function verifyReceiptCommand(root, args) {
     console.log(`RECEIPT MISMATCH: the receipt is for tree ${String(claimed).slice(0, 12)}, this code is ${tree.slice(0, 12)}.`);
     process.exit(1);
   }
+  const recomputed = Array.isArray(r.checks) ? verdictOf(r.checks, r.policy?.pin ?? "none", Array.isArray(r.tamper) ? r.tamper.length : 0) : null;
+  if ((recomputed !== null || Number(r.receipt) >= 2) && recomputed !== r.verdict) {
+    console.log(`RECEIPT INCONSISTENT: it says ${String(r.verdict)}, but its own checks, pin state and findings give ${String(recomputed)}. It was edited or is damaged.`);
+    process.exit(1);
+  }
   const claimedChecks = (r.checks ?? []).filter((c) => c.evidence === "claimed").map((c) => c.name);
   console.log(`RECEIPT MATCHES this code (tree ${tree.slice(0, 12)}): ${VERDICT[r.verdict] ?? r.verdict}.${claimedChecks.length ? ` Claimed, not observed: ${claimedChecks.join(", ")}.` : ""}`);
   if (r.verdict === "not-verified") process.exitCode = 1;
@@ -309,6 +319,7 @@ export {
   STATEMENT_TYPE,
   PREDICATE_TYPE,
   environment,
+  verdictOf,
   buildReceipt,
   inToto,
   VERDICT,

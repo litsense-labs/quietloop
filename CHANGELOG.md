@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.0 (validation)
+
+Fixes found by running 0.10.0 against real project shapes, plus one small view for the savings. See `docs/validation-0.11.md`.
+
+- **Cache key hardening.** The key now includes the OS and architecture, the version of the job's toolchain (an allowlisted `--version` probe: dotnet, python, pytest, ruff, mypy, go, cargo, java, mvn, gradle, node, npm, …) and the project's lockfiles and project files, so a dependency or toolchain change can no longer reuse a stale pass. **The first run after upgrading runs every job once.**
+- **`init` supports Python and .NET**, and repos with more than one stack (job names are prefixed to stay unique).
+- **`verify-receipt` recomputes the verdict** from the receipt's own checks and refuses an edited one (`RECEIPT INCONSISTENT`). Receipts are still unsigned files; see `docs/evidence.md`.
+- **`quietloop savings [--days N] [--json] [--html]`**: a simple view of what was saved per process (job) and per project: what an agent would have used without quietloop, what it received, tokens and time saved. `--html` writes one self-contained page. Local only, estimates (bytes ÷ 4), an upper bound.
+- **Tamper Guard** now flags skipped .NET tests (`[Fact(Skip=...)]`, `[Ignore]`, `[Skip]`); a 23-case corpus guards against false positives and negatives.
+- **`dotnet build` / `dotnet test` failures are recognised** in the compact failure output.
+
 ## 0.10.0
 
 Less context for the agent, measured. The checks, receipts, policy pin and tamper guard are unchanged.

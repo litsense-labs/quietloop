@@ -60,3 +60,7 @@ Where the pin is kept, and what it can and can't stop:
 
 - **Locally**, pins live in `~/.quietloop/pins.json`, outside the repository. `policy pin` and `unpin` refuse to run in CI, under a detected AI agent (Claude Code, Cursor, Codex, the MCP server) and without an interactive terminal. That stops an agent from re-pinning through quietloop; it doesn't stop a determined process on the same machine that edits the file directly.
 - **In CI**, set `QUIETLOOP_POLICY_SHA256` (or the GitHub Action's `policy` input) from somewhere the code change can't edit, such as a protected repository variable. That is the version to rely on.
+
+## Editing a receipt (0.11)
+
+A receipt file is plain JSON and is not signed, so anyone can edit it. `quietloop verify-receipt` therefore does not trust the stored `verdict`: it recomputes the verdict from the receipt's own checks, pin state and findings, and refuses a receipt where they disagree (`RECEIPT INCONSISTENT`, exit 1). This catches careless or lazy edits (a changed verdict, a failing check made optional). It does **not** stop someone who edits every field consistently, or who hand-writes a receipt for a tree they never checked. For that, produce the receipt in CI and keep it as the CI run's attestation (`quietloop receipt --in-toto`, signed by your CI), not as a file anyone can change.

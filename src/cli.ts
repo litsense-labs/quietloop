@@ -9,6 +9,7 @@ import { ciCommand } from "./ci.js";
 import { serve } from "./mcp.js";
 import { logCommand } from "./log.js";
 import { buildReport, buildEfficiencyReport, efficiencyReport } from "./stats.js";
+import { savings, savingsText, savingsHtml } from "./savings.js";
 import { telemetryStatus, setTelemetry, flush } from "./telemetry.js";
 import { turnStart, stop, installHooks, uninstallHooks, hooksInstalled, defaultSettingsPath } from "./hook.js";
 import { detectCommand, policyCommand, runsCommand, statusCommand, validateCommand, workflowsCommand } from "./commands.js";
@@ -64,6 +65,9 @@ Agents and local stats
   quietloop report --efficiency [--days N] [--json] [--out <file>]
                                                output reduction, estimated tokens avoided, cache hit rate, time saved,
                                                compared with the previous period (estimates, not billing)
+  quietloop savings [--days N] [--json] [--html] [--out <file>]
+                                               what was saved, per process, and what would have been used without
+                                               quietloop (--html writes one self-contained page; estimates)
   quietloop telemetry [on|off|status]          anonymous usage counts (on by default; DO_NOT_TRACK=1 also turns it off)
   quietloop --version | --help`;
 
@@ -82,6 +86,15 @@ if (cmd === "--help" || cmd === "-h" || cmd === "help") {
   const eff = args.includes("--efficiency");
   const text = eff ? (args.includes("--json") ? JSON.stringify(efficiencyReport(days), null, 2) + "\n" : buildEfficiencyReport(days)) : buildReport(days);
   const outFile = opt("--out");
+  if (outFile) { writeFileSync(outFile, text); console.log(`Wrote ${outFile}`); }
+  else console.log(text);
+} else if (cmd === "savings") {
+  const days = opt("--days") !== undefined ? Number(opt("--days")) : 7;
+  if (!Number.isFinite(days) || days <= 0) { console.error("--days must be a positive number"); process.exit(2); }
+  const s = savings(days);
+  const html = args.includes("--html");
+  const text = args.includes("--json") ? JSON.stringify(s, null, 2) + "\n" : html ? savingsHtml(s) : savingsText(s);
+  const outFile = opt("--out") ?? (html ? "quietloop-savings.html" : undefined);
   if (outFile) { writeFileSync(outFile, text); console.log(`Wrote ${outFile}`); }
   else console.log(text);
 } else if (cmd === "telemetry") {

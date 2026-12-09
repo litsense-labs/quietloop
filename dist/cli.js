@@ -1,6 +1,11 @@
-// quietloop 0.10.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.11.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
+import {
+  savings,
+  savingsHtml,
+  savingsText
+} from "./chunks/chunk-MPHQ2VRV.js";
 import {
   defaultSettingsPath,
   hooksInstalled,
@@ -8,26 +13,26 @@ import {
   stop,
   turnStart,
   uninstallHooks
-} from "./chunks/chunk-Z7RJKCF5.js";
+} from "./chunks/chunk-FNTZ3KNQ.js";
 import {
   init
-} from "./chunks/chunk-GUU4EEZT.js";
+} from "./chunks/chunk-T3YRXAIW.js";
 import {
   logCommand
-} from "./chunks/chunk-CUFRPEIB.js";
+} from "./chunks/chunk-Y6ZXRNEO.js";
 import {
   serve
-} from "./chunks/chunk-KQDHALJF.js";
-import "./chunks/chunk-BGQFP4PD.js";
-import "./chunks/chunk-SAB3HWDK.js";
+} from "./chunks/chunk-IIQTPOAK.js";
+import "./chunks/chunk-4C5GJ5XM.js";
+import "./chunks/chunk-ENTOLY2Q.js";
 import {
   ciCommand
-} from "./chunks/chunk-IRTRAC24.js";
+} from "./chunks/chunk-IAB2NK5R.js";
 import {
   importCommand,
   receiptCommand,
   verifyReceiptCommand
-} from "./chunks/chunk-XFXUQTNO.js";
+} from "./chunks/chunk-TUTNQSRG.js";
 import {
   detectCommand,
   policyCommand,
@@ -35,7 +40,7 @@ import {
   statusCommand,
   validateCommand,
   workflowsCommand
-} from "./chunks/chunk-OB44M3KP.js";
+} from "./chunks/chunk-OGZMRD3B.js";
 import {
   guardCommand,
   repoRoot,
@@ -43,31 +48,31 @@ import {
   reviewScope,
   runGates,
   why
-} from "./chunks/chunk-DU265TDM.js";
-import "./chunks/chunk-OB2J6B74.js";
-import "./chunks/chunk-YHQUICSZ.js";
+} from "./chunks/chunk-2CZ5VVC6.js";
+import "./chunks/chunk-PMSZZIFY.js";
+import "./chunks/chunk-DGEYKQR5.js";
 import {
   flush,
   setTelemetry,
   telemetryStatus
-} from "./chunks/chunk-CYBJ74DG.js";
+} from "./chunks/chunk-2Z3RN46M.js";
 import {
   buildEfficiencyReport,
   buildReport,
   efficiencyReport
-} from "./chunks/chunk-WHT3WBHU.js";
+} from "./chunks/chunk-IES4S7ZU.js";
 import {
   VERSION,
   packageRoot
-} from "./chunks/chunk-AUN4KBRI.js";
+} from "./chunks/chunk-XBCIWLNK.js";
 import {
   rawGuardConfig
-} from "./chunks/chunk-MY4WAFOK.js";
-import "./chunks/chunk-RZZNESH6.js";
-import "./chunks/chunk-PP3IMU3B.js";
-import "./chunks/chunk-RTXOQNZR.js";
-import "./chunks/chunk-JZAEBEAB.js";
-import "./chunks/chunk-CQML7SSN.js";
+} from "./chunks/chunk-4AINSUAK.js";
+import "./chunks/chunk-2RI2X7FG.js";
+import "./chunks/chunk-TOHS4GT2.js";
+import "./chunks/chunk-UNV5CKTB.js";
+import "./chunks/chunk-QLFVQ7MF.js";
+import "./chunks/chunk-ZFSYF5GC.js";
 
 // src/cli.ts
 import { writeFileSync, mkdirSync, copyFileSync } from "node:fs";
@@ -122,6 +127,9 @@ Agents and local stats
   quietloop report --efficiency [--days N] [--json] [--out <file>]
                                                output reduction, estimated tokens avoided, cache hit rate, time saved,
                                                compared with the previous period (estimates, not billing)
+  quietloop savings [--days N] [--json] [--html] [--out <file>]
+                                               what was saved, per process, and what would have been used without
+                                               quietloop (--html writes one self-contained page; estimates)
   quietloop telemetry [on|off|status]          anonymous usage counts (on by default; DO_NOT_TRACK=1 also turns it off)
   quietloop --version | --help`;
 var args = process.argv.slice(2);
@@ -144,6 +152,20 @@ if (cmd === "--help" || cmd === "-h" || cmd === "help") {
   const eff = args.includes("--efficiency");
   const text = eff ? args.includes("--json") ? JSON.stringify(efficiencyReport(days), null, 2) + "\n" : buildEfficiencyReport(days) : buildReport(days);
   const outFile = opt("--out");
+  if (outFile) {
+    writeFileSync(outFile, text);
+    console.log(`Wrote ${outFile}`);
+  } else console.log(text);
+} else if (cmd === "savings") {
+  const days = opt("--days") !== void 0 ? Number(opt("--days")) : 7;
+  if (!Number.isFinite(days) || days <= 0) {
+    console.error("--days must be a positive number");
+    process.exit(2);
+  }
+  const s = savings(days);
+  const html = args.includes("--html");
+  const text = args.includes("--json") ? JSON.stringify(s, null, 2) + "\n" : html ? savingsHtml(s) : savingsText(s);
+  const outFile = opt("--out") ?? (html ? "quietloop-savings.html" : void 0);
   if (outFile) {
     writeFileSync(outFile, text);
     console.log(`Wrote ${outFile}`);

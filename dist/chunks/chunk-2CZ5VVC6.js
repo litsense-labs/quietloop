@@ -1,39 +1,39 @@
-// quietloop 0.10.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.11.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
   Journal,
   acquireLock,
   markInterrupted
-} from "./chunk-OB2J6B74.js";
+} from "./chunk-PMSZZIFY.js";
 import {
   pinStatus,
   workflowFingerprint
-} from "./chunk-YHQUICSZ.js";
+} from "./chunk-DGEYKQR5.js";
 import {
   flushInBackground,
   track
-} from "./chunk-CYBJ74DG.js";
+} from "./chunk-2Z3RN46M.js";
 import {
   maybeWeeklyReport,
   record
-} from "./chunk-WHT3WBHU.js";
+} from "./chunk-IES4S7ZU.js";
 import {
   loadProject
-} from "./chunk-MY4WAFOK.js";
+} from "./chunk-4AINSUAK.js";
 import {
   adapterOptions,
   getAdapter
-} from "./chunk-RZZNESH6.js";
+} from "./chunk-2RI2X7FG.js";
 import {
   runGraph
-} from "./chunk-RTXOQNZR.js";
+} from "./chunk-UNV5CKTB.js";
 import {
   ExecError,
   redact,
   resolveProgram,
   runProcess
-} from "./chunk-JZAEBEAB.js";
+} from "./chunk-QLFVQ7MF.js";
 
 // src/guard.ts
 import { execFileSync } from "node:child_process";
@@ -133,8 +133,12 @@ var ERROR_PATTERNS = [
   // mypy
   /would be reformatted|^\s*--> \S/,
   // ruff format / ruff check locations
-  /Type error|Failed to compile|Module not found/
+  /Type error|Failed to compile|Module not found/,
   // next build
+  /\berror (?:CS|VB|FS|MSB|NU|CA)\d+/,
+  /^\s*Failed\s+\S/,
+  /Assert\.\w+\(\) Failure|^\s*(?:Expected|Actual):/
+  // dotnet build / test
 ];
 var NOISE = [/^\s+at\s/, /^\s*❯\s.*node_modules/, /node:internal\//];
 var stripAnsi = (s) => s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
@@ -163,7 +167,7 @@ function groupByFile(lines) {
 var USER_FRAME = /^\s+at\s.*:\d+:\d+\)?\s*$/;
 var isUserFrame = (l) => USER_FRAME.test(l) && !/node_modules|node:internal|\(<anonymous>\)/.test(l);
 var WITH_FRAME = /AssertionError|Error:|expected .* to /i;
-var NAMES_LOCATION = /[\\/]|\.(?:[cm]?[jt]sx?|py)\b|\(\d+,\d+\)|^\s*\d+:\d+\s|\bFAIL(?:ED)?\b|[×✗]/;
+var NAMES_LOCATION = /[\\/]|\.(?:[cm]?[jt]sx?|py)\b|\(\d+,\d+\)|^\s*\d+:\d+\s|\bFAIL(?:ED)?\b|[×✗]|^\s*Failed\s|\berror (?:CS|VB|FS|MSB|NU|CA)\d+/;
 var collapsible = (l) => !NAMES_LOCATION.test(l);
 var similarKey = (l) => l.replace(/\d+/g, "#");
 function extractErrors(log, maxLines = DEFAULT_MAX_LINES) {
@@ -253,6 +257,62 @@ function fileHash(root, rel) {
   const p = path.join(root, rel);
   return existsSync(p) ? sha1(readFileSync(p)) : "missing";
 }
+var TOOLCHAIN = {
+  dotnet: ["--version"],
+  python: ["--version"],
+  python3: ["--version"],
+  pytest: ["--version"],
+  ruff: ["--version"],
+  mypy: ["--version"],
+  pyright: ["--version"],
+  uv: ["--version"],
+  poetry: ["--version"],
+  tox: ["--version"],
+  pip: ["--version"],
+  go: ["version"],
+  cargo: ["--version"],
+  rustc: ["--version"],
+  java: ["-version"],
+  mvn: ["--version"],
+  gradle: ["--version"],
+  ruby: ["--version"],
+  bundle: ["--version"],
+  php: ["--version"],
+  composer: ["--version"],
+  deno: ["--version"],
+  bun: ["--version"],
+  node: ["--version"],
+  npm: ["--version"],
+  pnpm: ["--version"],
+  yarn: ["--version"],
+  tsc: ["--version"]
+};
+var toolchainCache = /* @__PURE__ */ new Map();
+var programName = (program) => path.basename(program).replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
+function toolchainVersion(root, cwd, program) {
+  const name = programName(program);
+  const args = TOOLCHAIN[name];
+  if (!args) return null;
+  const id = `${cwd}|${name}`;
+  if (!toolchainCache.has(id)) {
+    let v = "unavailable";
+    try {
+      const argv = resolveProgram([program, ...args], root, cwd);
+      const r = spawnSync(argv[0], argv.slice(1), { cwd, encoding: "utf8", timeout: 1e4, windowsHide: true });
+      const text = [r.stdout ?? "", r.stderr ?? ""].join("\n").trim().split(/\r?\n/).find((l) => l.trim());
+      if (r.status === 0 && text) v = text.trim().slice(0, 120);
+    } catch {
+    }
+    toolchainCache.set(id, v);
+  }
+  return toolchainCache.get(id);
+}
+function jobProgram(job) {
+  const e = job.exec;
+  if (e.kind === "argv") return e.argv[0] ?? null;
+  if (e.kind === "adapter" && e.adapter === "junit" && Array.isArray(e.with.run)) return String(e.with.run[0] ?? "") || null;
+  return null;
+}
 var keyCommandCache = /* @__PURE__ */ new Map();
 function keyCommandOutput(root, cmd) {
   const id = typeof cmd === "string" ? cmd : JSON.stringify(cmd);
@@ -271,14 +331,31 @@ function keyCommandOutput(root, cmd) {
   }
   return keyCommandCache.get(id);
 }
+var MANIFEST = new RegExp(
+  "(^|/)(package(-lock)?\\.json|npm-shrinkwrap\\.json|pnpm-lock\\.yaml|yarn\\.lock|bun\\.lockb?|pyproject\\.toml|requirements[^/]*\\.txt|uv\\.lock|poetry\\.lock|Pipfile(\\.lock)?|setup\\.(py|cfg)|[^/]+\\.(cs|fs|vb)proj|[^/]+\\.sln|Directory\\.(Build|Packages)\\.(props|targets)|packages\\.lock\\.json|nuget\\.config|global\\.json|go\\.(mod|sum)|Cargo\\.(toml|lock)|Gemfile(\\.lock)?|composer\\.(json|lock)|\\.nvmrc|\\.node-version|\\.python-version|\\.tool-versions|rust-toolchain(\\.toml)?)$",
+  "i"
+);
+function isManifestFor(file, cwd) {
+  if (!MANIFEST.test(file)) return false;
+  const base = (cwd ?? "").replace(/\\/g, "/").replace(/^\.\/|\/$/g, "");
+  if (!base) return true;
+  if (file.startsWith(`${base}/`)) return true;
+  const dir = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "";
+  return dir === "" || base === dir || base.startsWith(`${dir}/`);
+}
 function keyParts(root, project, job, snap, command, tool) {
   const match = matcher(job.inputs);
   const inputs = [...snap.files].filter(([p]) => match(p)).sort(([a], [b]) => a < b ? -1 : 1);
   const envFiles = [...project.env, ...job.env];
+  const manifests = [...snap.files].filter(([p]) => isManifestFor(p, job.cwd)).sort(([a], [b]) => a < b ? -1 : 1);
   return {
     command,
     runtime: `node ${process.version}`,
+    platform: `${process.platform}-${process.arch}`,
+    ...toolchainPart(root, job),
     inputs: { globs: job.inputs ?? ["**"], files: inputs.length, hash: sha1(inputs.map(([p, h]) => `${p} ${h}`).join("\n")).slice(0, 12) },
+    // Dependency and toolchain pins count even when the job's own `inputs` leave them out.
+    ...manifests.length ? { manifests: { files: manifests.length, hash: sha1(manifests.map(([p, h]) => `${p} ${h}`).join("\n")).slice(0, 12) } } : {},
     env: envFiles.map((f) => ({ file: f, hash: fileHash(root, f).slice(0, 12) })),
     keyCommands: project.keyCommands.map((c) => ({ command: c, output: keyCommandOutput(root, c) })),
     ...project.envVars.length ? { envVars: project.envVars.map((name) => ({ name, hash: process.env[name] === void 0 ? "unset" : sha1(process.env[name]).slice(0, 12) })) } : {},
@@ -286,6 +363,12 @@ function keyParts(root, project, job, snap, command, tool) {
     ...tool ? { tool } : {},
     ...job.cwd ? { cwd: job.cwd } : {}
   };
+}
+function toolchainPart(root, job) {
+  const program = jobProgram(job);
+  if (!program) return {};
+  const version = toolchainVersion(root, job.cwd ? path.join(root, job.cwd) : root, program);
+  return version === null ? {} : { toolchain: { program: programName(program), version } };
 }
 var keyOf = (parts) => sha1(JSON.stringify(parts)).slice(0, 16);
 var jobCwd = (root, job) => job.cwd ? path.join(root, job.cwd) : root;
@@ -686,6 +769,9 @@ function why(root, args) {
   console.log(`  command:  ${parts.command}`);
   if (parts.tool) console.log(`  tool:     ${parts.tool}`);
   console.log(`  runtime:  ${parts.runtime}`);
+  console.log(`  platform: ${parts.platform}`);
+  if (parts.manifests) console.log(`  manifests: ${parts.manifests.files} dependency/version file(s) \u2192 ${parts.manifests.hash} (always part of the key)`);
+  if (parts.toolchain) console.log(`  toolchain: ${parts.toolchain.program} \u2192 ${parts.toolchain.version}`);
   console.log(`  inputs:   ${parts.inputs.files} file(s) matching ${JSON.stringify(parts.inputs.globs)} \u2192 ${parts.inputs.hash}`);
   for (const e of parts.env) console.log(`  env file: ${e.file} \u2192 ${e.hash}`);
   for (const v of parts.envVars ?? []) console.log(`  env var:  ${v.name} \u2192 ${v.hash} (hash of the value; the value is never shown)`);
@@ -766,7 +852,7 @@ var DEFAULT_TEST_GLOBS = [
 var CONFIG_FILE = /(^|\/)(tsconfig[^/]*\.json|jsconfig\.json|\.eslintrc[^/]*|eslint\.config\.[cm]?[jt]s|biome\.jsonc?|package\.json|pyproject\.toml|setup\.cfg|tox\.ini|\.flake8|ruff\.toml|mypy\.ini|(vitest|jest|playwright|vite)\.config\.[cm]?[jt]s|\.github\/workflows\/[^/]+\.ya?ml|\.gitlab-ci\.yml|Jenkinsfile|Makefile)$/;
 var GATES_FILE = /(^|\/)(\.claude\/gates\.json|quietloop\.ya?ml)$/;
 var ASSERT = /\b(expect|assert[A-Za-z]*|should)\s*[.(]|\bt\.(is|not|ok|notOk|equal|deepEqual|strictEqual|true|false|throws|match|snapshot)\s*\(|\bself\.assert\w*\s*\(|^\s*assert\b|\brequire\.\w+\s*\(t,|\bExpect\(/;
-var SKIP = /\b(it|test|describe|context|suite)\.(skip|only|todo|fixme)\s*\(|\b(xit|xdescribe|xtest|fit|fdescribe)\s*\(|@pytest\.mark\.(skip|skipif|xfail)\b|\bpytest\.skip\s*\(|@unittest\.skip|\bt\.Skip(Now|f)?\s*\(|@Disabled\b|@Ignore\b/;
+var SKIP = /\b(it|test|describe|context|suite)\.(skip|only|todo|fixme)\s*\(|\b(xit|xdescribe|xtest|fit|fdescribe)\s*\(|@pytest\.mark\.(skip|skipif|xfail)\b|\bpytest\.skip\s*\(|@unittest\.skip|\bt\.Skip(Now|f)?\s*\(|@Disabled\b|@Ignore\b|\[(Fact|Theory|Test|TestCase|TestMethod)\s*\([^)\n]*\bSkip\s*=|\[(Ignore|Skip)\b[\s(\]]/;
 var SUPPRESS = /(\/\/|\/\*|\{\/\*)\s*(eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck|biome-ignore|istanbul ignore|c8 ignore|v8 ignore|nolint)|#\s*(noqa\b|type:\s*ignore|pyright:\s*ignore|pylint:\s*disable|pragma:\s*no cover)|#\[allow\(|@SuppressWarnings\s*\(/;
 var WEAKEN = [
   /"(strict|noImplicitAny|strictNullChecks|noUnusedLocals|noUnusedParameters)"\s*:\s*false/,
@@ -977,6 +1063,8 @@ export {
   stateDir,
   loadState,
   saveState,
+  toolchainVersion,
+  isManifestFor,
   keyParts,
   keyOf,
   describeJob,

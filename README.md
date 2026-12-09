@@ -62,23 +62,25 @@ AI coding agents verify their work by running the same checks a developer would.
 - **Workflows of jobs.** Declare jobs in `quietloop.yml` with dependencies, timeouts, retries, working directories and optional jobs, and group them into workflows whose steps run in parallel.
 - **Validated before running.** The whole configuration is checked with a strict schema first: unknown keys, cycles, missing jobs and paths outside the repository are all reported at once.
 - **No shell by default.** Jobs given as a program and its arguments run directly, so quoting, `$(...)` and `;` in arguments are never interpreted.
-- **Tool adapters** for TypeScript, Vitest, Jest, Playwright Test, npm scripts, builds and any tool that writes JUnit XML. Results come from the tool's own report.
+- **Tool adapters** for TypeScript, Vitest, Jest, Playwright Test, npm scripts, builds and any tool that writes JUnit XML (pytest, .NET and more). Results come from the tool's own report.
+- **Node, Python and .NET projects, and mixed repositories.** `quietloop init` recognises `package.json`, `pyproject.toml` (ruff, mypy, pytest) and .NET solutions and projects (`dotnet test`, `dotnet build`), and prefixes job names when a repository has more than one stack.
 - **Changed-files mode** for fast iteration: lint and test only what the changed files touch.
 - **Reliable execution.** Per-job timeouts and cancellation stop the whole process tree; a second run in the same repository waits for the first; every run is journaled, and a run whose process died is reported as interrupted.
 
 **Saving tokens and time**
-- **Input-aware cache.** Each job is keyed on the files it reads, its command, the tool and runtime versions, and declared environment files.
-- **Failures only.** Error lines are extracted per tool, grouped by file, with stack noise removed. Full logs stay on disk.
+- **Input-aware cache.** Each job is keyed on the files it reads, its command, the tool and runtime versions, declared environment files and variables, the operating system and architecture, the toolchain version (dotnet, python, go, ...) and the project's lockfiles and project files, so a dependency or toolchain change never reuses an old pass.
+- **Failures only, and less of them.** Error lines are extracted per tool (TypeScript, ESLint, Vitest, pytest, ruff, mypy, `dotnet`), grouped by file, with repeats counted and stack noise removed. Full logs stay on disk, and `quietloop log` or the MCP tool `get_job_log` returns a bounded slice of one on request.
+- **Savings view.** `quietloop savings` shows, per process and per project, what an agent would have used without quietloop, what it received, and the tokens and time saved; `--html` writes one self-contained page. `quietloop report --efficiency` compares periods. Local only; token figures are estimates, not provider billing.
 - **Flaky detection.** A job that passes on inputs it just failed on is flagged, so agents don't "fix" code that works.
 
 **Honest evidence**
-- **Tamper guard** for deleted or skipped tests, removed or weakened assertions, changed expected values, new suppressions and weakened settings.
-- **Verification receipts** in Markdown, JSON or in-toto format, distinguishing results quietloop observed from results reported to it.
+- **Tamper guard** for deleted or skipped tests (JavaScript, Python, Go, Java and .NET), removed or weakened assertions, changed expected values, new suppressions and weakened settings.
+- **Verification receipts** in Markdown, JSON or in-toto format, distinguishing results quietloop observed from results reported to it. `verify-receipt` recomputes the verdict, so an edited receipt is refused.
 - **Policy pin** that blocks runs when the definition of "green" changes without a person's approval.
 - **GitHub Action** that annotates pull requests, writes the receipt to the job summary and can sign it with an artifact attestation.
 
 **Integration**
-- **Any agent:** an `AGENTS.md` rules block, an MCP server, and a Claude Code skill with an optional auto-check hook.
+- **Any agent:** an `AGENTS.md` rules block, an MCP server (with `compact`, `standard`, `detailed` and `full` reply sizes), and a Claude Code skill with an optional auto-check hook.
 - **Zero dependencies to install.** quietloop's two libraries (Zod and YAML) are bundled into the package.
 
 ## Installation
@@ -405,7 +407,7 @@ Run `npx quietloop ci` (default workflow `full`, `--base <ref>` for the guard, `
 | `quietloop run <workflow\|job>...` | The same, with an explicit verb |
 | `quietloop why <job>` | Explain a job's cache key and whether it will be skipped |
 | `quietloop status [<run-id>]` · `quietloop runs` | Inspect one run · list recent runs |
-| `quietloop init [--yaml] [--agents] [--force]` | Create a configuration from `package.json` or `pyproject.toml` |
+| `quietloop init [--yaml] [--agents] [--force]` | Create a configuration from `package.json`, `pyproject.toml` or a .NET solution |
 | `quietloop validate` · `quietloop workflows` · `quietloop detect` | Validate the configuration · list workflows and jobs · show what quietloop finds in the repository |
 | `quietloop policy [show\|pin\|unpin]` | Show or pin the check policy |
 | `quietloop guard [--base <ref>] [--json]` | List possible test or check tampering |
@@ -417,6 +419,7 @@ Run `npx quietloop ci` (default workflow `full`, `--base <ref>` for the guard, `
 | `quietloop hooks install\|uninstall\|status` | Manage the Claude Code auto-check |
 | `quietloop mcp` · `quietloop install-skill` | Start the MCP server · install the Claude Code skill |
 | `quietloop report [--days N] [--efficiency] [--json]` · `quietloop telemetry on\|off\|status` | Local savings report (`--efficiency`: output reduction, estimated tokens avoided, cache hit rate, compared with the previous period) · anonymous usage statistics |
+| `quietloop savings [--days N] [--json] [--html] [--out <file>]` | What was saved per process and project, and what would have been used without quietloop |
 | `quietloop log <job> [--grep <text>] [--lines a-b] [--tail n]` | A bounded slice of a job's full log |
 
 Full options and exit codes for every command: [docs/commands.md](docs/commands.md).

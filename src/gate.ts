@@ -113,6 +113,7 @@ const ERROR_PATTERNS = [
   /: error:/,                          // mypy
   /would be reformatted|^\s*--> \S/,   // ruff format / ruff check locations
   /Type error|Failed to compile|Module not found/, // next build
+  /\berror (?:CS|VB|FS|MSB|NU|CA)\d+/, /^\s*Failed\s+\S/, /Assert\.\w+\(\) Failure|^\s*(?:Expected|Actual):/, // dotnet build / test
 ];
 const NOISE = [/^\s+at\s/, /^\s*❯\s.*node_modules/, /node:internal\//];
 
@@ -141,7 +142,7 @@ const USER_FRAME = /^\s+at\s.*:\d+:\d+\)?\s*$/;
 const isUserFrame = (l: string) => USER_FRAME.test(l) && !/node_modules|node:internal|\(<anonymous>\)/.test(l);
 const WITH_FRAME = /AssertionError|Error:|expected .* to /i;
 // A line that names a location or a failing test is its own problem and is never collapsed into "similar" lines.
-const NAMES_LOCATION = /[\\/]|\.(?:[cm]?[jt]sx?|py)\b|\(\d+,\d+\)|^\s*\d+:\d+\s|\bFAIL(?:ED)?\b|[×✗]/;
+const NAMES_LOCATION = /[\\/]|\.(?:[cm]?[jt]sx?|py)\b|\(\d+,\d+\)|^\s*\d+:\d+\s|\bFAIL(?:ED)?\b|[×✗]|^\s*Failed\s|\berror (?:CS|VB|FS|MSB|NU|CA)\d+/;
 const collapsible = (l: string) => !NAMES_LOCATION.test(l);
 const similarKey = (l: string) => l.replace(/\d+/g, "#");
 
@@ -235,6 +236,43 @@ function fileHash(root: string, rel: string): string {
   return existsSync(p) ? sha1(readFileSync(p)) : "missing";
 }
 
+// Programs whose version is worth putting in the key, and the arguments that print it. Only these are ever started
+// to ask for a version: asking an arbitrary program (./deploy.sh --version) could run something unintended.
+const TOOLCHAIN: Record<string, string[]> = {
+  dotnet: ["--version"], python: ["--version"], python3: ["--version"], pytest: ["--version"], ruff: ["--version"], mypy: ["--version"],
+  pyright: ["--version"], uv: ["--version"], poetry: ["--version"], tox: ["--version"], pip: ["--version"],
+  go: ["version"], cargo: ["--version"], rustc: ["--version"], java: ["-version"], mvn: ["--version"], gradle: ["--version"],
+  ruby: ["--version"], bundle: ["--version"], php: ["--version"], composer: ["--version"], deno: ["--version"], bun: ["--version"],
+  node: ["--version"], npm: ["--version"], pnpm: ["--version"], yarn: ["--version"], tsc: ["--version"],
+};
+const toolchainCache = new Map<string, string>();
+const programName = (program: string): string => path.basename(program).replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
+/** "dotnet 7.0.203", or "unavailable" when it can't be found or run (which is itself part of the key). */
+export function toolchainVersion(root: string, cwd: string, program: string): string | null {
+  const name = programName(program);
+  const args = TOOLCHAIN[name];
+  if (!args) return null;
+  const id = `${cwd}|${name}`;
+  if (!toolchainCache.has(id)) {
+    let v = "unavailable";
+    try {
+      const argv = resolveProgram([program, ...args], root, cwd);
+      const r = spawnSync(argv[0], argv.slice(1), { cwd, encoding: "utf8", timeout: 10_000, windowsHide: true });
+      const text = [r.stdout ?? "", r.stderr ?? ""].join("\n").trim().split(/\r?\n/).find((l) => l.trim());
+      if (r.status === 0 && text) v = text.trim().slice(0, 120);
+    } catch { /* stays "unavailable" */ }
+    toolchainCache.set(id, v);
+  }
+  return toolchainCache.get(id)!;
+}
+/** The program a job starts, when we know it from the config (an argv job, or the junit adapter's run). */
+function jobProgram(job: Job): string | null {
+  const e = job.exec;
+  if (e.kind === "argv") return e.argv[0] ?? null;
+  if (e.kind === "adapter" && e.adapter === "junit" && Array.isArray(e.with.run)) return String((e.with.run as unknown[])[0] ?? "") || null;
+  return null;
+}
+
 const keyCommandCache = new Map<string, string>();
 function keyCommandOutput(root: string, cmd: string | string[]): string {
   const id = typeof cmd === "string" ? cmd : JSON.stringify(cmd);
@@ -252,13 +290,38 @@ function keyCommandOutput(root: string, cmd: string | string[]): string {
 export interface KeyParts {
   command: string;
   runtime: string;
+  /** Where the job ran (os-arch). The cache is local, but a checkout shared between Windows and WSL, a container or a restored state folder is not. */
+  platform: string;
+  /** Version of the toolchain program the job runs (dotnet, python, pytest, go, ...), when it is a known one. */
+  toolchain?: { program: string; version: string };
   inputs: { globs: string[]; files: number; hash: string };
   env: Array<{ file: string; hash: string }>;
   keyCommands: Array<{ command: string | string[]; output: string }>;
   /** Present only when the config lists envVars: a hash of each value ("unset" when missing), never the value. */
   envVars?: Array<{ name: string; hash: string }>;
+  /** Lockfiles, project files and version pins that apply to the job's folder, whatever its `inputs` say. */
+  manifests?: { files: number; hash: string };
   tool?: string;
   cwd?: string;
+}
+
+// Files that pin dependencies or the toolchain, in any ecosystem.
+const MANIFEST = new RegExp(
+  "(^|/)(package(-lock)?\\.json|npm-shrinkwrap\\.json|pnpm-lock\\.yaml|yarn\\.lock|bun\\.lockb?|"
+  + "pyproject\\.toml|requirements[^/]*\\.txt|uv\\.lock|poetry\\.lock|Pipfile(\\.lock)?|setup\\.(py|cfg)|"
+  + "[^/]+\\.(cs|fs|vb)proj|[^/]+\\.sln|Directory\\.(Build|Packages)\\.(props|targets)|packages\\.lock\\.json|nuget\\.config|global\\.json|"
+  + "go\\.(mod|sum)|Cargo\\.(toml|lock)|Gemfile(\\.lock)?|composer\\.(json|lock)|"
+  + "\\.nvmrc|\\.node-version|\\.python-version|\\.tool-versions|rust-toolchain(\\.toml)?)$",
+  "i",
+);
+/** A manifest counts for a job when it is in the job's folder (or below it), or in a folder above it. A root job sees every manifest. */
+export function isManifestFor(file: string, cwd: string | undefined): boolean {
+  if (!MANIFEST.test(file)) return false;
+  const base = (cwd ?? "").replace(/\\/g, "/").replace(/^\.\/|\/$/g, "");
+  if (!base) return true;
+  if (file.startsWith(`${base}/`)) return true;
+  const dir = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "";
+  return dir === "" || base === dir || base.startsWith(`${dir}/`);
 }
 
 /** Every ingredient of a job's cache key, so a skip can always be explained (`quietloop why`). */
@@ -266,10 +329,15 @@ export function keyParts(root: string, project: Project, job: Job, snap: Snapsho
   const match = matcher(job.inputs);
   const inputs = [...snap.files].filter(([p]) => match(p)).sort(([a], [b]) => (a < b ? -1 : 1));
   const envFiles = [...project.env, ...job.env];
+  const manifests = [...snap.files].filter(([p]) => isManifestFor(p, job.cwd)).sort(([a], [b]) => (a < b ? -1 : 1));
   return {
     command,
     runtime: `node ${process.version}`,
+    platform: `${process.platform}-${process.arch}`,
+    ...toolchainPart(root, job),
     inputs: { globs: job.inputs ?? ["**"], files: inputs.length, hash: sha1(inputs.map(([p, h]) => `${p} ${h}`).join("\n")).slice(0, 12) },
+    // Dependency and toolchain pins count even when the job's own `inputs` leave them out.
+    ...(manifests.length ? { manifests: { files: manifests.length, hash: sha1(manifests.map(([p, h]) => `${p} ${h}`).join("\n")).slice(0, 12) } } : {}),
     env: envFiles.map((f) => ({ file: f, hash: fileHash(root, f).slice(0, 12) })),
     keyCommands: project.keyCommands.map((c) => ({ command: c, output: keyCommandOutput(root, c) })),
     ...(project.envVars.length ? { envVars: project.envVars.map((name) => ({ name, hash: process.env[name] === undefined ? "unset" : sha1(process.env[name]!).slice(0, 12) })) } : {}),
@@ -277,6 +345,13 @@ export function keyParts(root: string, project: Project, job: Job, snap: Snapsho
     ...(tool ? { tool } : {}),
     ...(job.cwd ? { cwd: job.cwd } : {}),
   };
+}
+
+function toolchainPart(root: string, job: Job): { toolchain?: { program: string; version: string } } {
+  const program = jobProgram(job);
+  if (!program) return {};
+  const version = toolchainVersion(root, job.cwd ? path.join(root, job.cwd) : root, program);
+  return version === null ? {} : { toolchain: { program: programName(program), version } };
 }
 
 export const keyOf = (parts: unknown): string => sha1(JSON.stringify(parts)).slice(0, 16);
@@ -755,6 +830,9 @@ export function why(root: string, args: string[]): void {
   console.log(`  command:  ${parts.command}`);
   if (parts.tool) console.log(`  tool:     ${parts.tool}`);
   console.log(`  runtime:  ${parts.runtime}`);
+  console.log(`  platform: ${parts.platform}`);
+  if (parts.manifests) console.log(`  manifests: ${parts.manifests.files} dependency/version file(s) → ${parts.manifests.hash} (always part of the key)`);
+  if (parts.toolchain) console.log(`  toolchain: ${parts.toolchain.program} → ${parts.toolchain.version}`);
   console.log(`  inputs:   ${parts.inputs.files} file(s) matching ${JSON.stringify(parts.inputs.globs)} → ${parts.inputs.hash}`);
   for (const e of parts.env) console.log(`  env file: ${e.file} → ${e.hash}`);
   for (const v of parts.envVars ?? []) console.log(`  env var:  ${v.name} → ${v.hash} (hash of the value; the value is never shown)`);

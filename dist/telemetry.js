@@ -1,4 +1,4 @@
-// quietloop 0.10.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.11.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
@@ -9,10 +9,10 @@ import {
   setTelemetry,
   telemetryStatus,
   track
-} from "./chunks/chunk-CYBJ74DG.js";
-import "./chunks/chunk-WHT3WBHU.js";
-import "./chunks/chunk-AUN4KBRI.js";
-import "./chunks/chunk-CQML7SSN.js";
+} from "./chunks/chunk-2Z3RN46M.js";
+import "./chunks/chunk-IES4S7ZU.js";
+import "./chunks/chunk-XBCIWLNK.js";
+import "./chunks/chunk-ZFSYF5GC.js";
 export {
   DEFAULT_URL,
   detectAgent,

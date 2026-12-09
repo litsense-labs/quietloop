@@ -1,20 +1,20 @@
-// quietloop 0.10.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.11.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
   writeAgentRules
-} from "./chunk-SAB3HWDK.js";
+} from "./chunk-ENTOLY2Q.js";
 import {
   configFile,
   require_dist
-} from "./chunk-MY4WAFOK.js";
+} from "./chunk-4AINSUAK.js";
 import {
   __toESM
-} from "./chunk-CQML7SSN.js";
+} from "./chunk-ZFSYF5GC.js";
 
 // src/init.ts
 var import_yaml = __toESM(require_dist(), 1);
-import { existsSync, readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs";
 import path from "node:path";
 var DEFAULT_TRIGGERS = [
   "src/app/api/**",
@@ -103,7 +103,7 @@ function ignoreState(root) {
     console.log("Added .claude/state/ to .gitignore.");
   }
 }
-function detectYaml(root) {
+function detectNode(root) {
   const pkgFile = path.join(root, "package.json");
   if (!existsSync(pkgFile)) return null;
   const pkg = JSON.parse(readFileSync(pkgFile, "utf8"));
@@ -142,6 +142,65 @@ function detectYaml(root) {
     slow.push("build");
   }
   if (!fast.length && !slow.length) return null;
+  return { jobs, fast, slow };
+}
+function detectPython(root) {
+  const pyproject = path.join(root, "pyproject.toml");
+  const requirements = path.join(root, "requirements.txt");
+  if (!existsSync(pyproject) && !existsSync(requirements)) return null;
+  const text = [pyproject, requirements].filter(existsSync).map((f) => readFileSync(f, "utf8")).join("\n");
+  const uses = (tool) => new RegExp(`\\b${tool}\\b`, "i").test(text);
+  const prefix = existsSync(path.join(root, "uv.lock")) ? ["uv", "run"] : existsSync(path.join(root, "poetry.lock")) ? ["poetry", "run"] : [];
+  const jobs = {};
+  const fast = [];
+  if (uses("ruff")) {
+    jobs.lint = { run: [...prefix, "ruff", "check", "."], inputs: CODE_INPUTS, changed: { run: [...prefix, "ruff", "check", "{files}"], match: ["**/*.py"] } };
+    jobs.format = { run: [...prefix, "ruff", "format", "--check", "."], inputs: CODE_INPUTS, changed: { run: [...prefix, "ruff", "format", "--check", "{files}"], match: ["**/*.py"] } };
+    fast.push("lint", "format");
+  }
+  if (uses("mypy")) {
+    jobs.typecheck = { run: [...prefix, "mypy", "."], inputs: CODE_INPUTS };
+    fast.push("typecheck");
+  }
+  if (uses("pytest") || existsSync(path.join(root, "tests"))) {
+    jobs.test = { adapter: "junit", with: { run: [...prefix, "pytest", "-q", "--junitxml=.claude/state/pytest.xml"], report: ".claude/state/pytest.xml" }, inputs: BUILD_INPUTS };
+    fast.push("test");
+  }
+  return fast.length ? { jobs, fast, slow: [] } : null;
+}
+function detectDotnet(root) {
+  const has = (dir) => existsSync(dir) && readdirSync(dir, { withFileTypes: true }).some((e) => e.isFile() && /\.(sln|slnx|csproj|fsproj|vbproj)$/i.test(e.name));
+  const dirs = [root];
+  for (const e of existsSync(root) ? readdirSync(root, { withFileTypes: true }) : []) {
+    if (!e.isDirectory() || /^(node_modules|bin|obj|\.git|\.claude)$/i.test(e.name)) continue;
+    dirs.push(path.join(root, e.name));
+    for (const f of readdirSync(path.join(root, e.name), { withFileTypes: true })) if (f.isDirectory() && !/^(bin|obj|node_modules)$/i.test(f.name)) dirs.push(path.join(root, e.name, f.name));
+  }
+  if (!dirs.some(has)) return null;
+  const jobs = {
+    test: { run: ["dotnet", "test", "--nologo"], inputs: BUILD_INPUTS, timeout: "30m" },
+    build: { run: ["dotnet", "build", "--nologo", "-c", "Release", "-v", "q"], inputs: BUILD_INPUTS, timeout: "30m" }
+  };
+  return { jobs, fast: ["test"], slow: ["build"] };
+}
+function detectYaml(root) {
+  const found = [];
+  for (const [stack, detect] of [["node", detectNode], ["py", detectPython], ["dotnet", detectDotnet]]) {
+    const d = detect(root);
+    if (d) found.push([stack, d]);
+  }
+  if (!found.length) return null;
+  const name = (stack, n) => found.length > 1 ? `${stack}-${n}` : n;
+  const jobs = {};
+  const fastAll = [];
+  const slowAll = [];
+  for (const [stack, d] of found) {
+    for (const [n, j] of Object.entries(d.jobs)) jobs[name(stack, n)] = j;
+    fastAll.push(...d.fast.map((n) => name(stack, n)));
+    slowAll.push(...d.slow.map((n) => name(stack, n)));
+  }
+  const fast = fastAll;
+  const slow = slowAll;
   const quick = fast.length ? fast : slow;
   const full = [...fast.length ? [fast] : [], ...slow.map((s) => [s])];
   const doc = {
@@ -163,7 +222,7 @@ function initYaml(root, args) {
   } else {
     const d = detectYaml(root);
     if (!d) {
-      console.error("No package.json scripts found. Write quietloop.yml by hand; see docs/config.md.");
+      console.error("No package.json scripts, pyproject.toml / requirements.txt or .NET solution found. Write quietloop.yml by hand; see docs/config.md.");
       process.exit(2);
     }
     writeFileSync(file, d.text);

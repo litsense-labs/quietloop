@@ -126,3 +126,7 @@ For CI: runs the workflow (default `full`), then writes `quietloop-receipt.json`
 The non-default profiles also return a small `structuredContent` object (`result`, `ran`, `cached`, and for failures `run` and `failed[]` with line counts). Everything past the cap is reachable with `get_job_log`, which returns at most 400 lines per call.
 
 There is deliberately no tool to pin or unpin the policy, import a claimed result, edit the config, skip a mandatory job or deploy. Those are a person's decisions.
+
+## quietloop savings
+
+`quietloop savings [--days N] [--json] [--html] [--out <file>]` shows, per process (job) and per project, how many times it ran or was served from the cache, what an agent would have used without quietloop (the full output every time), what it received, and the tokens and time saved. `--html` writes one self-contained page (`quietloop-savings.html`). It reads only the local stats in `~/.quietloop`. Token figures are estimates (bytes ÷ 4) and an upper bound; they are not provider billing.

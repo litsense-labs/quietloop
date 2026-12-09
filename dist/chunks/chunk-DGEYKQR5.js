@@ -1,16 +1,16 @@
-// quietloop 0.10.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.11.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
   detectAgent
-} from "./chunk-CYBJ74DG.js";
+} from "./chunk-2Z3RN46M.js";
 import {
   home
-} from "./chunk-WHT3WBHU.js";
+} from "./chunk-IES4S7ZU.js";
 import {
   canonical,
   sha256
-} from "./chunk-MY4WAFOK.js";
+} from "./chunk-4AINSUAK.js";
 
 // src/policy.ts
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
