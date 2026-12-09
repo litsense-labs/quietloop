@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.11.0 (validation)
+## 0.11.0
 
 Fixes found by running 0.10.0 against real project shapes, plus one small view for the savings. See `docs/validation-0.11.md`.
 
