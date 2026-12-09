@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.0
+
+Less context for the agent, measured. The checks, receipts, policy pin and tamper guard are unchanged.
+
+- **Smaller failure output.** Repeated messages are shown once with a count (`(×5)`), generic lines that differ only by numbers are collapsed (two shown, the rest counted), and the first stack frame of your own code is kept under an assertion. Lines that name a location or a failing test are never collapsed. When the cap hides lines, the output says how many and how to get them.
+- **`quietloop log <job>`** and the MCP tool **`get_job_log`**: a bounded slice of a job's full log (60 lines by default, 400 at most) by `--grep` with context, line range or tail, instead of reading the log file. Full logs are still kept in full.
+- **MCP response profiles.** `run_checks` and `run_workflow` take `detail`: `compact` (one line when green), `standard` (default, unchanged), `detailed`, `full`. The non-default profiles also return a small `structuredContent` result. In the repository's own measurement a noisy failure was 706 bytes in `compact` against 2,113 in `standard`, and the tool list shrank from 4,169 to about 3,350 bytes even with the new tool.
+- **Per-run efficiency record** in `--json` (`efficiency`): raw output bytes, bytes returned, reduction, estimated tokens (bytes ÷ 4) and tokens avoided, jobs executed / skipped / passed / failed, time run and avoided. Estimates only; not provider billing.
+- **`quietloop report --efficiency [--days N] [--json]`**: reduction, estimated tokens avoided, cache hit rate, time saved, run success rate and the size of MCP replies, compared with the previous period. Local only; no dashboard.
+- **`envVars` in the config**: names of environment variables whose (hashed) values join the cache key, so `NODE_ENV=production` after a green run no longer skips the checks when you listed it. Off unless listed; configs without it keep their cache keys and policy pins.
+- Agent rules (`AGENTS.md` block, skill, MCP instructions) now point to `quietloop log` / `get_job_log` instead of opening whole log files.
+- An audit of what already existed and what was measured is in `docs/efficiency-audit.md`.
+
 ## 0.9.1
 
 - Documentation: the README is rewritten as a complete guide (configuration, adapters, receipts and verdicts, the policy pin, the GitHub Action inputs and outputs, the security model and troubleshooting). No code changes.

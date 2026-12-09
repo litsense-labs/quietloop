@@ -1,4 +1,4 @@
-// quietloop 0.9.1: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.10.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
@@ -7,21 +7,21 @@ import {
   loadState,
   saveState,
   snapshot
-} from "./chunk-UFXBC33F.js";
+} from "./chunk-DU265TDM.js";
 import {
   pinStatus,
   workflowFingerprint
-} from "./chunk-JW75JUQN.js";
+} from "./chunk-YHQUICSZ.js";
 import {
   VERSION
-} from "./chunk-RHRTBND5.js";
+} from "./chunk-AUN4KBRI.js";
 import {
   loadProject,
   sha256
-} from "./chunk-V4UMUTNM.js";
+} from "./chunk-MY4WAFOK.js";
 import {
   readJUnit
-} from "./chunk-6WVJVLQL.js";
+} from "./chunk-PP3IMU3B.js";
 
 // src/receipt.ts
 import { execFileSync } from "node:child_process";

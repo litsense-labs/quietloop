@@ -134,31 +134,63 @@ function groupByFile(lines: string[]): { lines: string[]; files: number } {
   return { lines: out, files };
 }
 
-export interface Extracted { lines: string[]; total: number; fromTail: boolean; files: number; cut?: boolean }
+export interface Extracted { lines: string[]; total: number; fromTail: boolean; files: number; cut?: boolean; /** Lines left out because of the cap. */ hidden?: number }
+
+// The first stack frame in the user's own code (not node_modules or node internals): the most useful line under an assertion.
+const USER_FRAME = /^\s+at\s.*:\d+:\d+\)?\s*$/;
+const isUserFrame = (l: string) => USER_FRAME.test(l) && !/node_modules|node:internal|\(<anonymous>\)/.test(l);
+const WITH_FRAME = /AssertionError|Error:|expected .* to /i;
+// A line that names a location or a failing test is its own problem and is never collapsed into "similar" lines.
+const NAMES_LOCATION = /[\\/]|\.(?:[cm]?[jt]sx?|py)\b|\(\d+,\d+\)|^\s*\d+:\d+\s|\bFAIL(?:ED)?\b|[×✗]/;
+const collapsible = (l: string) => !NAMES_LOCATION.test(l);
+const similarKey = (l: string) => l.replace(/\d+/g, "#");
 
 export function extractErrors(log: string, maxLines = DEFAULT_MAX_LINES): Extracted {
   const lines = stripAnsi(log).split(/\r?\n/);
-  const picked: string[] = [];
-  const seen = new Set<string>();
+  const picked: Array<{ l: string; frame?: string }> = [];
+  const index = new Map<string, number>();
+  const repeats = new Map<string, number>();
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (!line.trim() || NOISE.some((n) => n.test(line))) continue;
     const isHeader = ERROR_PATTERNS[2].test(line);
     if (isHeader) {
       // keep an eslint file header only if the next line is an eslint error
-      if (!/^\s*\d+:\d+\s+error\b/.test(lines[i + 1] ?? "")) continue;
+      if (!/^\s*\d+:\d+\s+error/.test(lines[i + 1] ?? "")) continue;
     } else if (!ERROR_PATTERNS.some((p, idx) => idx !== 2 && p.test(line))) continue;
     const key = line.trim();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    picked.push(line.length > 300 ? line.slice(0, 300) + " …" : line);
+    if (index.has(key)) { repeats.set(key, (repeats.get(key) ?? 1) + 1); continue; }
+    index.set(key, picked.length);
+    const entry: { l: string; frame?: string } = { l: line.length > 300 ? line.slice(0, 300) + " …" : line };
+    if (WITH_FRAME.test(line)) {
+      const frame = lines.slice(i + 1, i + 9).find(isUserFrame);
+      if (frame) entry.frame = frame.length > 200 ? frame.slice(0, 200) + " …" : frame;
+    }
+    picked.push(entry);
   }
   if (picked.length === 0) {
     const tail = lines.filter((l) => l.trim()).slice(-TAIL_LINES);
     return { lines: tail, total: tail.length, fromTail: true, files: 0 };
   }
-  const grouped = groupByFile(picked);
-  return { lines: grouped.lines.slice(0, maxLines), total: picked.length, fromTail: false, files: grouped.files, cut: grouped.lines.length > maxLines };
+  // Exact repeats are shown once with a count (the count is information; silently dropping them hid how often it happened).
+  for (const [key, n] of repeats) picked[index.get(key)!].l += ` (×${n})`;
+  // Generic lines that differ only by numbers (timings, counters, values): show two, count the rest. Never lines that
+  // name a location or a failing test: those are separate problems and each one is shown (up to the cap).
+  const templates = new Map<string, number>();
+  for (const e of picked) if (collapsible(e.l)) templates.set(similarKey(e.l), (templates.get(similarKey(e.l)) ?? 0) + 1);
+  const shownOf = new Map<string, number>();
+  const compact: string[] = [];
+  for (const e of picked) {
+    const t = collapsible(e.l) ? similarKey(e.l) : null;
+    const total = t ? templates.get(t)! : 0;
+    if (!t || total < 4) { compact.push(e.l, ...(e.frame ? [e.frame] : [])); continue; }
+    const n = (shownOf.get(t) ?? 0) + 1;
+    shownOf.set(t, n);
+    if (n <= 2) compact.push(n === 2 ? `${e.l} (+${total - 2} similar line(s) not shown)` : e.l, ...(e.frame ? [e.frame] : []));
+  }
+  const grouped = groupByFile(compact);
+  const hidden = Math.max(0, grouped.lines.length - maxLines);
+  return { lines: grouped.lines.slice(0, maxLines), total: picked.length, fromTail: false, files: grouped.files, cut: hidden > 0, hidden };
 }
 
 /** Failures an adapter read from the tool's report, grouped by file like extractErrors. */
@@ -177,7 +209,7 @@ export function formatFailures(parsed: Parsed, maxLines = DEFAULT_MAX_LINES): Ex
   const files = [...byFile.keys()].filter(Boolean).length;
   const what = t ? `${parsed.failures.length} failed test(s) of ${t.total}` : `${parsed.failures.length} error(s)`;
   const label = `${parsed.failures.length ? `${what}${files ? ` in ${files} file(s)` : ""}` : ""}${parsed.failures.length && parsed.problems.length ? "; " : ""}${parsed.problems.join("; ")}`;
-  return { lines: out.slice(0, maxLines), total: out.length, fromTail: false, files, cut: out.length > maxLines, label };
+  return { lines: out.slice(0, maxLines), total: out.length, fromTail: false, files, cut: out.length > maxLines, hidden: Math.max(0, out.length - maxLines), label };
 }
 
 export function stateDir(root: string): string {
@@ -223,6 +255,8 @@ export interface KeyParts {
   inputs: { globs: string[]; files: number; hash: string };
   env: Array<{ file: string; hash: string }>;
   keyCommands: Array<{ command: string | string[]; output: string }>;
+  /** Present only when the config lists envVars: a hash of each value ("unset" when missing), never the value. */
+  envVars?: Array<{ name: string; hash: string }>;
   tool?: string;
   cwd?: string;
 }
@@ -238,6 +272,7 @@ export function keyParts(root: string, project: Project, job: Job, snap: Snapsho
     inputs: { globs: job.inputs ?? ["**"], files: inputs.length, hash: sha1(inputs.map(([p, h]) => `${p} ${h}`).join("\n")).slice(0, 12) },
     env: envFiles.map((f) => ({ file: f, hash: fileHash(root, f).slice(0, 12) })),
     keyCommands: project.keyCommands.map((c) => ({ command: c, output: keyCommandOutput(root, c) })),
+    ...(project.envVars.length ? { envVars: project.envVars.map((name) => ({ name, hash: process.env[name] === undefined ? "unset" : sha1(process.env[name]!).slice(0, 12) })) } : {}),
     // Absent for jobs without them, so keys made by earlier versions stay valid.
     ...(tool ? { tool } : {}),
     ...(job.cwd ? { cwd: job.cwd } : {}),
@@ -410,7 +445,27 @@ export interface GateResult {
   optional?: boolean;
   attempts?: number;
   state?: string;
+  /** Failure lines found in the output (before the cap) and how many the cap left out. */
+  errorsTotal?: number;
+  errorsHidden?: number;
 }
+
+/** What one run cost the agent. All token figures are estimates (see ESTIMATE_METHOD), not provider billing. */
+export interface Efficiency {
+  method: string;
+  rawBytes: number;
+  returnedBytes: number;
+  reductionPct: number;
+  estRawTokens: number;
+  estReturnedTokens: number;
+  estTokensAvoided: number;
+  jobs: { executed: number; skipped: number; passed: number; failed: number };
+  secsRun: number;
+  secsAvoided: number;
+}
+
+export const ESTIMATE_METHOD = "estimate: ceil(bytes / 4); not a model tokenizer, not provider billing";
+export const estTokens = (bytes: number): number => Math.ceil(Math.max(0, bytes) / 4);
 
 export interface CheckJson {
   result: "pass" | "fail";
@@ -422,6 +477,7 @@ export interface CheckJson {
   notRun: string[];
   tamper: Array<{ id: string; file: string; line: number | null; detail: string }>;
   policy: { state: string; fingerprint: string; expected: string | null };
+  efficiency?: Efficiency;
 }
 
 /** Runs the checks. `out(line)` receives the human summary; returns { ok, json } and never exits the process. */
@@ -479,7 +535,7 @@ async function runChecks(
 
   const changed = opts.changed ? changedFiles(root) : null;
   const pad = Math.max(...names.map((n) => n.length));
-  const tot = { pass: 0, fail: 0, skip: 0, secsRun: 0, secsSaved: 0, rawChars: 0 };
+  const tot = { pass: 0, fail: 0, skip: 0, secsRun: 0, secsSaved: 0, rawChars: 0, rawBytes: 0 };
   const results: GateResult[] = [];
   let gateShown = 0;
   const plans = new Map<string, JobPlan>(names.map((n) => [n, planJob(root, project, project.jobs[n], snap, changed)]));
@@ -511,6 +567,7 @@ async function runChecks(
       say(line);
       tot.secsSaved += last.secs;
       tot.rawChars += last.logChars;
+      tot.rawBytes += state.proof?.[name]?.output?.bytes ?? last.logChars;
       finishGate(name, "skip", { reason: why, savedSecs: last.secs, savedChars: last.logChars, shownChars: line.length + 1, optional: job.optional || undefined, state: "SUCCEEDED" });
       journal.write({ type: "job-result", job: name, cached: true, reason: why });
       return { status: "succeeded", detail: why };
@@ -523,6 +580,7 @@ async function runChecks(
     const rel = path.relative(root, r?.logPath ?? path.join(stateDir(root), "logs", `${logName}.log`)).replace(/\\/g, "/");
     tot.secsRun += secs;
     tot.rawChars += logChars;
+    tot.rawBytes += r?.output.bytes ?? logChars;
     if (!plan.slot.includes("@") && r) state.last[name] = { secs, logChars };
     const scope = plan.files ? ` on ${plan.files} changed file(s)`
       : plan.unsafeNames ? ` (${plan.unsafeNames} changed file name(s) can't be passed to the shell safely: ran the full gate)` : "";
@@ -591,10 +649,10 @@ async function runChecks(
     let shownChars = f.line.length + 1;
     const where = f.e.files ? ` in ${f.e.files} file(s)` : "";
     const label = f.label ?? (f.e.fromTail ? `last ${f.e.lines.length} lines` : `${f.e.total} error line(s)${where}`);
-    const head = `--- ${f.name}: ${label}${f.e.cut ? `, first ${opts.maxLines} lines shown` : ""} ---`;
+    const head = `--- ${f.name}: ${label}${f.e.cut ? `, first ${opts.maxLines} lines shown, ${f.e.hidden} more hidden: quietloop log ${f.name} --grep <text>` : ""} ---`;
     say(head); shownChars += head.length + 1;
     for (const l of f.e.lines) { say(l); shownChars += l.length + 1; }
-    finishGate(f.name, "fail", { secs: f.secs, logChars: f.logChars, shownChars, log: f.rel, errors: f.e.lines, tests: f.tests, optional: f.optional || undefined, attempts: f.attempts, state: "FAILED" });
+    finishGate(f.name, "fail", { secs: f.secs, logChars: f.logChars, shownChars, log: f.rel, errors: f.e.lines, errorsTotal: f.e.total, errorsHidden: f.e.hidden, tests: f.tests, optional: f.optional || undefined, attempts: f.attempts, state: "FAILED" });
   }
   const ran = new Set(results.map((r) => r.name));
   const notRun = names.filter((n) => !ran.has(n));
@@ -624,19 +682,40 @@ async function runChecks(
     run: { id: journal.id, state: run.state },
     ...jsonBase,
     gates: names.filter((n) => ran.has(n)).map((n) => results.find((r) => r.name === n)!)
-      .map(({ name, outcome, secs, reason, log, errors, tests, optional, attempts, state: st }) => ({ name, outcome, secs, reason, log, errors, tests, optional, attempts, state: st })),
+      .map(({ name, outcome, secs, reason, log, errors, errorsTotal, errorsHidden, tests, optional, attempts, state: st }) => ({ name, outcome, secs, reason, log, errors, errorsTotal, errorsHidden, tests, optional, attempts, state: st })),
     notRun,
     tamper: tamper.map(({ id, file, line, detail }) => ({ id, file, line, detail })),
   };
+  const eff = (returnedBytes: number): Efficiency => ({
+    method: ESTIMATE_METHOD,
+    rawBytes: tot.rawBytes,
+    returnedBytes,
+    reductionPct: tot.rawBytes ? Math.max(0, Math.round((100 * (tot.rawBytes - returnedBytes)) / tot.rawBytes)) : 0,
+    estRawTokens: estTokens(tot.rawBytes),
+    estReturnedTokens: estTokens(returnedBytes),
+    estTokensAvoided: Math.max(0, estTokens(tot.rawBytes) - estTokens(returnedBytes)),
+    jobs: { executed: results.filter((r) => r.outcome !== "skip" && r.outcome !== "cancelled").length, skipped: tot.skip, passed: tot.pass, failed: tot.fail },
+    secsRun: tot.secsRun,
+    secsAvoided: tot.secsSaved,
+  });
+  json.efficiency = eff(shown.total);
   if (opts.json) {
     const text = JSON.stringify(json, null, 2);
     out(text);
     shown.total = text.length;
+    json.efficiency = eff(shown.total);
   }
   record({ kind: "run", repo, profile: json.profile, mode, forced: opts.force, result, shownChars: Math.max(0, shown.total - gateShown) });
   track({ kind: "run", result, pass: tot.pass, fail: tot.fail, skip: tot.skip, secsRun: tot.secsRun, secsSaved: tot.secsSaved, rawChars: tot.rawChars, shownChars: shown.total });
   flushInBackground();
   return { ok, json };
+}
+
+/** The MCP server asks for the machine-readable result through a file (QUIETLOOP_RESULT_FILE), so one run gives both the text and the data. */
+function writeResultFile(json: CheckJson): void {
+  const file = process.env.QUIETLOOP_MCP === "1" ? process.env.QUIETLOOP_RESULT_FILE : undefined;
+  if (!file) return;
+  try { writeFileSync(file, JSON.stringify(json)); } catch { /* the text output still reaches the agent */ }
 }
 
 /** CLI entry: prints and sets the exit code. Ctrl-C cancels the run cleanly (exit 130). */
@@ -649,6 +728,7 @@ export async function runGates(root: string, args: string[]): Promise<void> {
   process.on("SIGTERM", onInt);
   try {
     const { ok, json } = await check(root, { ...opts, signal: ac.signal });
+    writeResultFile(json);
     if (json.run.state === "CANCELLED") process.exit(130);
     if (!ok) process.exit(1);
   } catch (e) {
@@ -677,6 +757,7 @@ export function why(root: string, args: string[]): void {
   console.log(`  runtime:  ${parts.runtime}`);
   console.log(`  inputs:   ${parts.inputs.files} file(s) matching ${JSON.stringify(parts.inputs.globs)} → ${parts.inputs.hash}`);
   for (const e of parts.env) console.log(`  env file: ${e.file} → ${e.hash}`);
+  for (const v of parts.envVars ?? []) console.log(`  env var:  ${v.name} → ${v.hash} (hash of the value; the value is never shown)`);
   for (const k of parts.keyCommands) console.log(`  key cmd:  ${typeof k.command === "string" ? k.command : JSON.stringify(k.command)} → ${k.output.slice(0, 60)}`);
   console.log(state.passed?.[name] === key ? "  status:   passed on these exact inputs, so it will be skipped" : "  status:   not passed on these inputs, so it will run");
 }

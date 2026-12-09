@@ -1,16 +1,16 @@
-// quietloop 0.9.1: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.10.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
   detectAgent
-} from "./chunk-UOLOUQWV.js";
+} from "./chunk-CYBJ74DG.js";
 import {
   home
-} from "./chunk-UZLSDCLI.js";
+} from "./chunk-WHT3WBHU.js";
 import {
   canonical,
   sha256
-} from "./chunk-V4UMUTNM.js";
+} from "./chunk-MY4WAFOK.js";
 
 // src/policy.ts
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -31,6 +31,8 @@ function policyOf(p) {
     workflows: p.workflows,
     env: p.env,
     keyCommands: p.keyCommands,
+    // Only when set, so a config without it keeps the fingerprint (and pin) it had before.
+    ...p.envVars.length ? { envVars: p.envVars } : {},
     guard: p.guard
   };
 }

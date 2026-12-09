@@ -7,7 +7,8 @@ import { guardCommand } from "./guard.js";
 import { receiptCommand, verifyReceiptCommand, importCommand } from "./receipt.js";
 import { ciCommand } from "./ci.js";
 import { serve } from "./mcp.js";
-import { buildReport } from "./stats.js";
+import { logCommand } from "./log.js";
+import { buildReport, buildEfficiencyReport, efficiencyReport } from "./stats.js";
 import { telemetryStatus, setTelemetry, flush } from "./telemetry.js";
 import { turnStart, stop, installHooks, uninstallHooks, hooksInstalled, defaultSettingsPath } from "./hook.js";
 import { detectCommand, policyCommand, runsCommand, statusCommand, validateCommand, workflowsCommand } from "./commands.js";
@@ -27,6 +28,8 @@ Running checks
   quietloop why <job>                          what the cache key is made of, and whether it will skip
   quietloop status [<run-id>|last] [--brief] [--json]
                                                one run: state, jobs, attempts, failure lines
+  quietloop log <job> [--grep <text>] [--lines a-b] [--tail n] [--max n] [--context n] [--json]
+                                               a bounded slice of a job's full log (default 60 lines, at most 400)
   quietloop runs [--json]                      recent runs, newest first
 
 Config and policy
@@ -58,6 +61,9 @@ Agents and local stats
   quietloop mcp                                MCP server (stdio) for any agent
   quietloop install-skill                      install the Claude Code skill into ~/.claude/skills
   quietloop report [--days N] [--out <file>]   savings report from local stats in ~/.quietloop (default 7 days)
+  quietloop report --efficiency [--days N] [--json] [--out <file>]
+                                               output reduction, estimated tokens avoided, cache hit rate, time saved,
+                                               compared with the previous period (estimates, not billing)
   quietloop telemetry [on|off|status]          anonymous usage counts (on by default; DO_NOT_TRACK=1 also turns it off)
   quietloop --version | --help`;
 
@@ -73,7 +79,8 @@ if (cmd === "--help" || cmd === "-h" || cmd === "help") {
 } else if (cmd === "report") {
   const days = opt("--days") !== undefined ? Number(opt("--days")) : 7;
   if (!Number.isFinite(days) || days <= 0) { console.error("--days must be a positive number"); process.exit(2); }
-  const text = buildReport(days);
+  const eff = args.includes("--efficiency");
+  const text = eff ? (args.includes("--json") ? JSON.stringify(efficiencyReport(days), null, 2) + "\n" : buildEfficiencyReport(days)) : buildReport(days);
   const outFile = opt("--out");
   if (outFile) { writeFileSync(outFile, text); console.log(`Wrote ${outFile}`); }
   else console.log(text);
@@ -138,6 +145,7 @@ if (cmd === "--help" || cmd === "-h" || cmd === "help") {
     else if (cmd === "workflows") workflowsCommand(root, rest);
     else if (cmd === "validate") validateCommand(root, rest);
     else if (cmd === "status") statusCommand(root, rest);
+    else if (cmd === "log") logCommand(root, rest);
     else if (cmd === "runs") runsCommand(root, rest);
     else if (cmd === "detect") detectCommand(root, rest);
     else if (cmd === "policy") policyCommand(root, rest);

@@ -395,7 +395,7 @@ Run `npx quietloop ci` (default workflow `full`, `--base <ref>` for the guard, `
 | MCP clients | Register `quietloop mcp` as a stdio server, for example in `.mcp.json`: `{ "mcpServers": { "quietloop": { "command": "quietloop", "args": ["mcp"] } } }` |
 | Claude Code | `quietloop install-skill`, and optionally `quietloop hooks install`, which runs the checks when Claude finishes a turn that changed code and sends failures back to it (at most three rounds). |
 
-**MCP tools:** `run_checks`, `run_workflow`, `detect_project`, `list_workflows`, `validate_workflow`, `get_execution_status`, `get_execution_report`, `guard`, `receipt`, `verify_receipt` and `review_scope`. Each call runs the quietloop CLI with a fixed argument list and no shell, and every argument is validated. By design, no tool can pin the policy, import a claimed result, edit the configuration, skip a mandatory job or deploy.
+**MCP tools:** `run_checks`, `run_workflow` (both take `detail`: `compact`, `standard`, `detailed`, `full`), `get_job_log`, `detect_project`, `list_workflows`, `validate_workflow`, `get_execution_status`, `get_execution_report`, `guard`, `receipt`, `verify_receipt` and `review_scope`. Each call runs the quietloop CLI with a fixed argument list and no shell, and every argument is validated. By design, no tool can pin the policy, import a claimed result, edit the configuration, skip a mandatory job or deploy.
 
 ## Command reference
 
@@ -416,7 +416,8 @@ Run `npx quietloop ci` (default workflow `full`, `--base <ref>` for the guard, `
 | `quietloop ci [<workflow>] [--base <ref>] [--out <dir>]` | Run in CI and write the receipt files |
 | `quietloop hooks install\|uninstall\|status` | Manage the Claude Code auto-check |
 | `quietloop mcp` · `quietloop install-skill` | Start the MCP server · install the Claude Code skill |
-| `quietloop report [--days N]` · `quietloop telemetry on\|off\|status` | Local savings report · anonymous usage statistics |
+| `quietloop report [--days N] [--efficiency] [--json]` · `quietloop telemetry on\|off\|status` | Local savings report (`--efficiency`: output reduction, estimated tokens avoided, cache hit rate, compared with the previous period) · anonymous usage statistics |
+| `quietloop log <job> [--grep <text>] [--lines a-b] [--tail n]` | A bounded slice of a job's full log |
 
 Full options and exit codes for every command: [docs/commands.md](docs/commands.md).
 

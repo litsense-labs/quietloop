@@ -65,6 +65,8 @@ export interface Project {
   env: string[];
   /** Commands whose output goes into every cache key (tool versions). A string runs in the shell, an array without one. */
   keyCommands: Array<string | string[]>;
+  /** Names of environment variables whose values are part of every cache key (hashed, never printed). */
+  envVars: string[];
   reviewTriggers: string[];
   guard: GuardConfig;
   hook: HookConfig;

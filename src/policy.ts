@@ -23,6 +23,8 @@ export function policyOf(p: Project): unknown {
     workflows: p.workflows,
     env: p.env,
     keyCommands: p.keyCommands,
+    // Only when set, so a config without it keeps the fingerprint (and pin) it had before.
+    ...(p.envVars.length ? { envVars: p.envVars } : {}),
     guard: p.guard,
   };
 }

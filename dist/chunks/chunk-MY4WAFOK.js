@@ -1,16 +1,16 @@
-// quietloop 0.9.1: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.10.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
   adapterProblems,
   external_exports,
   getAdapter
-} from "./chunk-YYDY5RET.js";
+} from "./chunk-RZZNESH6.js";
 import {
   __commonJS,
   __require,
   __toESM
-} from "./chunk-CILVSUOC.js";
+} from "./chunk-CQML7SSN.js";
 
 // node_modules/yaml/dist/nodes/identity.js
 var require_identity = __commonJS({
@@ -7384,6 +7384,7 @@ var GuardSchema = external_exports.object({
   block: external_exports.boolean().optional()
 }).strict();
 var HookSchema = external_exports.object({ enabled: external_exports.boolean().optional(), profile: Name.optional(), changed: external_exports.boolean().optional() }).strict();
+var EnvVars = external_exports.array(external_exports.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/, "an environment variable name")).max(30);
 var LegacyGate = external_exports.union([
   Command,
   external_exports.object({
@@ -7399,6 +7400,7 @@ var LegacySchema = external_exports.object({
   gates: external_exports.record(Name, LegacyGate),
   profiles: external_exports.record(Name, external_exports.array(Step).min(1).max(100)).optional(),
   env: external_exports.array(RepoPath).max(50).optional(),
+  envVars: EnvVars.optional(),
   keyCommands: external_exports.array(Command).max(20).optional(),
   reviewTriggers: Globs.optional(),
   guard: GuardSchema.optional(),
@@ -7454,6 +7456,7 @@ var YmlSchema = external_exports.object({
   jobs: external_exports.record(Name, JobYml),
   workflows: external_exports.record(Name, WorkflowYml).optional(),
   env: external_exports.array(RepoPath).max(50).optional(),
+  envVars: EnvVars.optional(),
   keyCommands: external_exports.array(external_exports.union([Command, Argv])).max(20).optional(),
   reviewTriggers: Globs.optional(),
   guard: GuardSchema.optional(),
@@ -7493,6 +7496,7 @@ function compileLegacy(data, file, sha2562, root) {
     jobs,
     workflows,
     env: data.env ?? [],
+    envVars: data.envVars ?? [],
     keyCommands: data.keyCommands ?? [],
     reviewTriggers: data.reviewTriggers ?? [],
     guard: data.guard ?? {},
@@ -7534,6 +7538,7 @@ function compileYml(data, file, sha2562, root) {
     jobs,
     workflows,
     env: data.env ?? [],
+    envVars: data.envVars ?? [],
     keyCommands: data.keyCommands ?? [],
     reviewTriggers: data.reviewTriggers ?? [],
     guard: data.guard ?? {},

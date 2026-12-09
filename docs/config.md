@@ -60,6 +60,7 @@ hook:
 | `jobs` | yes | The checks, by name (see below). |
 | `workflows` | no | Named groups of jobs. Without them, `quick` and `full` mean every job. |
 | `env` | no | Files hashed into every cache key, even if gitignored (their contents are never stored or sent). |
+| `envVars` | no | Names of environment variables whose values join every cache key, so a changed value re-runs the checks (for example `NODE_ENV`, `CI`, `API_URL`). Only a hash of each value is used; values are never printed or stored. Without it, environment variables are not part of the key. |
 | `keyCommands` | no | Commands whose output joins every cache key (for example a tool version). A string runs in the shell; a list runs without one. |
 | `reviewTriggers` | no | Globs that make `quietloop review-scope` say a review is needed. |
 | `guard` | no | Tamper guard: `enabled`, `block` (findings fail the run), `allow` (finding ids, optionally `id:glob`), `tests` (globs of test files). |

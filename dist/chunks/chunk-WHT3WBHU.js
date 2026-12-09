@@ -1,4 +1,4 @@
-// quietloop 0.9.1: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.10.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 
@@ -203,6 +203,104 @@ function maybeWeeklyReport() {
   } catch {
   }
 }
+var EST_METHOD = "estimate: ceil(bytes / 4); not a model tokenizer, not provider billing";
+function period(from, to) {
+  const events = readEvents(from).filter((e) => Date.parse(e.t) < to);
+  const gates = events.filter((e) => e.kind === "gate");
+  const runs = events.filter((e) => e.kind === "run");
+  const mcp = events.filter((e) => e.kind === "mcp");
+  let raw = 0, returned = 0, secsRun = 0, secsAvoided = 0;
+  const jobs = { executed: 0, skipped: 0, passed: 0, failed: 0 };
+  for (const g of gates) {
+    if (g.outcome === "skip") {
+      jobs.skipped++;
+      raw += g.savedChars ?? 0;
+      secsAvoided += g.savedSecs ?? 0;
+    } else if (g.outcome === "pass" || g.outcome === "fail") {
+      jobs.executed++;
+      raw += g.logChars ?? 0;
+      secsRun += g.secs ?? 0;
+    }
+    if (g.outcome === "pass") jobs.passed++;
+    if (g.outcome === "fail") jobs.failed++;
+    returned += g.shownChars ?? 0;
+  }
+  for (const r of runs) returned += r.shownChars ?? 0;
+  const passed = runs.filter((r) => r.result === "pass").length;
+  const byDetail = {};
+  let mcpBytes = 0;
+  for (const m of mcp) {
+    const d = String(m.detail ?? "standard");
+    const b = Number(m.returnedBytes ?? 0);
+    (byDetail[d] ??= { calls: 0, total: 0 }).calls++;
+    byDetail[d].total += b;
+    mcpBytes += b;
+  }
+  const est = (b) => Math.ceil(Math.max(0, b) / 4);
+  return {
+    from: new Date(from).toISOString().slice(0, 10),
+    to: new Date(to).toISOString().slice(0, 10),
+    days: Math.round((to - from) / DAY),
+    runs: runs.length,
+    runsPassed: passed,
+    runsFailed: runs.length - passed,
+    successRatePct: pct(passed, runs.length),
+    jobs,
+    cacheHitRatePct: pct(jobs.skipped, jobs.skipped + jobs.executed),
+    rawBytes: raw,
+    returnedBytes: returned,
+    reductionPct: raw ? Math.max(0, pct(raw - returned, raw)) : 0,
+    estRawTokens: est(raw),
+    estReturnedTokens: est(returned),
+    estTokensAvoided: Math.max(0, est(raw) - est(returned)),
+    secsRun: Math.round(secsRun),
+    secsAvoided: Math.round(secsAvoided),
+    mcp: {
+      calls: mcp.length,
+      returnedBytes: mcpBytes,
+      avgReturnedBytes: mcp.length ? Math.round(mcpBytes / mcp.length) : 0,
+      byDetail: Object.fromEntries(Object.entries(byDetail).map(([k, v]) => [k, { calls: v.calls, avgReturnedBytes: Math.round(v.total / v.calls) }]))
+    }
+  };
+}
+function efficiencyReport(days = 7, now = Date.now()) {
+  const current = period(now - days * DAY, now);
+  const previous = period(now - 2 * days * DAY, now - days * DAY);
+  return {
+    method: EST_METHOD,
+    current,
+    previous,
+    tokensAvoidedChangePct: previous.estTokensAvoided ? Math.round(100 * (current.estTokensAvoided - previous.estTokensAvoided) / previous.estTokensAvoided) : null
+  };
+}
+function buildEfficiencyReport(days = 7, now = Date.now()) {
+  const r = efficiencyReport(days, now);
+  const c = r.current, p = r.previous;
+  const d = (a, b, unit = "") => b ? `${a - b >= 0 ? "+" : ""}${a - b}${unit}` : "n/a";
+  const L = [];
+  L.push(`# quietloop: efficiency, last ${days} day(s)`, "");
+  L.push(`Period ${c.from} to ${c.to}; compared with ${p.from} to ${p.to}. All token figures are estimates (${r.method}).`, "");
+  L.push("| | This period | Previous | Change |", "|---|---|---|---|");
+  L.push(`| Runs | ${c.runs} (${c.runsPassed} passed, ${c.runsFailed} failed) | ${p.runs} | ${d(c.runs, p.runs)} |`);
+  L.push(`| Run success rate | ${c.successRatePct}% | ${p.successRatePct}% | ${p.runs ? d(c.successRatePct, p.successRatePct, " pts") : "n/a"} |`);
+  L.push(`| Jobs executed / skipped (cached) | ${c.jobs.executed} / ${c.jobs.skipped} | ${p.jobs.executed} / ${p.jobs.skipped} | |`);
+  L.push(`| Cache hit rate | ${c.cacheHitRatePct}% | ${p.cacheHitRatePct}% | ${p.jobs.executed + p.jobs.skipped ? d(c.cacheHitRatePct, p.cacheHitRatePct, " pts") : "n/a"} |`);
+  L.push(`| Raw output the agent would have read | ${fmtBytes(c.rawBytes)} (~${fmtTok(c.estRawTokens)} tokens) | ${fmtBytes(p.rawBytes)} | |`);
+  L.push(`| Output returned | ${fmtBytes(c.returnedBytes)} (~${fmtTok(c.estReturnedTokens)} tokens) | ${fmtBytes(p.returnedBytes)} | |`);
+  L.push(`| **Output reduction** | **${c.reductionPct}%** | ${p.reductionPct}% | ${p.rawBytes ? d(c.reductionPct, p.reductionPct, " pts") : "n/a"} |`);
+  L.push(`| **Estimated tokens avoided** | **~${fmtTok(c.estTokensAvoided)}** | ~${fmtTok(p.estTokensAvoided)} | ${r.tokensAvoidedChangePct === null ? "n/a" : `${r.tokensAvoidedChangePct >= 0 ? "+" : ""}${r.tokensAvoidedChangePct}%`} |`);
+  L.push(`| Check time run / avoided by cache | ${fmtSecs(c.secsRun)} / ${fmtSecs(c.secsAvoided)} | ${fmtSecs(p.secsRun)} / ${fmtSecs(p.secsAvoided)} | |`);
+  L.push("");
+  if (c.mcp.calls || p.mcp.calls) {
+    L.push("## MCP replies (size of what the agent actually received)", "");
+    L.push(`${c.mcp.calls} call(s), ${fmtBytes(c.mcp.returnedBytes)} in total, ${c.mcp.avgReturnedBytes} bytes on average.`);
+    for (const [k, v] of Object.entries(c.mcp.byDetail)) L.push(`- ${k}: ${v.calls} call(s), ${v.avgReturnedBytes} bytes on average`);
+    L.push("");
+  }
+  L.push('How it is measured: "raw" is the full output of every job that ran plus the last full output of every job the cache skipped. "Returned" is what quietloop printed or sent. Estimated tokens = bytes \xF7 4. This is not provider billing and it cannot see what the agent read outside quietloop.');
+  return L.join("\n") + "\n";
+}
+var fmtBytes = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : n >= 1e3 ? `${(n / 1e3).toFixed(1)} kB` : `${n} B`;
 
 export {
   CHARS_PER_TOKEN,
@@ -214,5 +312,7 @@ export {
   classifyCommand,
   adoption,
   buildReport,
-  maybeWeeklyReport
+  maybeWeeklyReport,
+  efficiencyReport,
+  buildEfficiencyReport
 };

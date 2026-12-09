@@ -1,39 +1,39 @@
-// quietloop 0.9.1: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.10.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
   Journal,
   acquireLock,
   markInterrupted
-} from "./chunk-NA337HZB.js";
+} from "./chunk-OB2J6B74.js";
 import {
   pinStatus,
   workflowFingerprint
-} from "./chunk-JW75JUQN.js";
+} from "./chunk-YHQUICSZ.js";
 import {
   flushInBackground,
   track
-} from "./chunk-UOLOUQWV.js";
+} from "./chunk-CYBJ74DG.js";
 import {
   maybeWeeklyReport,
   record
-} from "./chunk-UZLSDCLI.js";
+} from "./chunk-WHT3WBHU.js";
 import {
   loadProject
-} from "./chunk-V4UMUTNM.js";
+} from "./chunk-MY4WAFOK.js";
 import {
   adapterOptions,
   getAdapter
-} from "./chunk-YYDY5RET.js";
+} from "./chunk-RZZNESH6.js";
 import {
   runGraph
-} from "./chunk-QAPKQD5N.js";
+} from "./chunk-RTXOQNZR.js";
 import {
   ExecError,
   redact,
   resolveProgram,
   runProcess
-} from "./chunk-QSGZTHU6.js";
+} from "./chunk-JZAEBEAB.js";
 
 // src/guard.ts
 import { execFileSync } from "node:child_process";
@@ -160,28 +160,60 @@ function groupByFile(lines) {
   }
   return { lines: out, files };
 }
+var USER_FRAME = /^\s+at\s.*:\d+:\d+\)?\s*$/;
+var isUserFrame = (l) => USER_FRAME.test(l) && !/node_modules|node:internal|\(<anonymous>\)/.test(l);
+var WITH_FRAME = /AssertionError|Error:|expected .* to /i;
+var NAMES_LOCATION = /[\\/]|\.(?:[cm]?[jt]sx?|py)\b|\(\d+,\d+\)|^\s*\d+:\d+\s|\bFAIL(?:ED)?\b|[×✗]/;
+var collapsible = (l) => !NAMES_LOCATION.test(l);
+var similarKey = (l) => l.replace(/\d+/g, "#");
 function extractErrors(log, maxLines = DEFAULT_MAX_LINES) {
   const lines = stripAnsi(log).split(/\r?\n/);
   const picked = [];
-  const seen = /* @__PURE__ */ new Set();
+  const index = /* @__PURE__ */ new Map();
+  const repeats = /* @__PURE__ */ new Map();
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (!line.trim() || NOISE.some((n) => n.test(line))) continue;
     const isHeader = ERROR_PATTERNS[2].test(line);
     if (isHeader) {
-      if (!/^\s*\d+:\d+\s+error\b/.test(lines[i + 1] ?? "")) continue;
+      if (!/^\s*\d+:\d+\s+error/.test(lines[i + 1] ?? "")) continue;
     } else if (!ERROR_PATTERNS.some((p, idx) => idx !== 2 && p.test(line))) continue;
     const key = line.trim();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    picked.push(line.length > 300 ? line.slice(0, 300) + " \u2026" : line);
+    if (index.has(key)) {
+      repeats.set(key, (repeats.get(key) ?? 1) + 1);
+      continue;
+    }
+    index.set(key, picked.length);
+    const entry = { l: line.length > 300 ? line.slice(0, 300) + " \u2026" : line };
+    if (WITH_FRAME.test(line)) {
+      const frame = lines.slice(i + 1, i + 9).find(isUserFrame);
+      if (frame) entry.frame = frame.length > 200 ? frame.slice(0, 200) + " \u2026" : frame;
+    }
+    picked.push(entry);
   }
   if (picked.length === 0) {
     const tail = lines.filter((l) => l.trim()).slice(-TAIL_LINES);
     return { lines: tail, total: tail.length, fromTail: true, files: 0 };
   }
-  const grouped = groupByFile(picked);
-  return { lines: grouped.lines.slice(0, maxLines), total: picked.length, fromTail: false, files: grouped.files, cut: grouped.lines.length > maxLines };
+  for (const [key, n] of repeats) picked[index.get(key)].l += ` (\xD7${n})`;
+  const templates = /* @__PURE__ */ new Map();
+  for (const e of picked) if (collapsible(e.l)) templates.set(similarKey(e.l), (templates.get(similarKey(e.l)) ?? 0) + 1);
+  const shownOf = /* @__PURE__ */ new Map();
+  const compact = [];
+  for (const e of picked) {
+    const t = collapsible(e.l) ? similarKey(e.l) : null;
+    const total = t ? templates.get(t) : 0;
+    if (!t || total < 4) {
+      compact.push(e.l, ...e.frame ? [e.frame] : []);
+      continue;
+    }
+    const n = (shownOf.get(t) ?? 0) + 1;
+    shownOf.set(t, n);
+    if (n <= 2) compact.push(n === 2 ? `${e.l} (+${total - 2} similar line(s) not shown)` : e.l, ...e.frame ? [e.frame] : []);
+  }
+  const grouped = groupByFile(compact);
+  const hidden = Math.max(0, grouped.lines.length - maxLines);
+  return { lines: grouped.lines.slice(0, maxLines), total: picked.length, fromTail: false, files: grouped.files, cut: hidden > 0, hidden };
 }
 function formatFailures(parsed, maxLines = DEFAULT_MAX_LINES) {
   const out = parsed.problems.map((p) => `! ${p}`);
@@ -198,7 +230,7 @@ function formatFailures(parsed, maxLines = DEFAULT_MAX_LINES) {
   const files = [...byFile.keys()].filter(Boolean).length;
   const what = t ? `${parsed.failures.length} failed test(s) of ${t.total}` : `${parsed.failures.length} error(s)`;
   const label = `${parsed.failures.length ? `${what}${files ? ` in ${files} file(s)` : ""}` : ""}${parsed.failures.length && parsed.problems.length ? "; " : ""}${parsed.problems.join("; ")}`;
-  return { lines: out.slice(0, maxLines), total: out.length, fromTail: false, files, cut: out.length > maxLines, label };
+  return { lines: out.slice(0, maxLines), total: out.length, fromTail: false, files, cut: out.length > maxLines, hidden: Math.max(0, out.length - maxLines), label };
 }
 function stateDir(root) {
   const dir = path.join(root, ".claude", "state");
@@ -249,6 +281,7 @@ function keyParts(root, project, job, snap, command, tool) {
     inputs: { globs: job.inputs ?? ["**"], files: inputs.length, hash: sha1(inputs.map(([p, h]) => `${p} ${h}`).join("\n")).slice(0, 12) },
     env: envFiles.map((f) => ({ file: f, hash: fileHash(root, f).slice(0, 12) })),
     keyCommands: project.keyCommands.map((c) => ({ command: c, output: keyCommandOutput(root, c) })),
+    ...project.envVars.length ? { envVars: project.envVars.map((name) => ({ name, hash: process.env[name] === void 0 ? "unset" : sha1(process.env[name]).slice(0, 12) })) } : {},
     // Absent for jobs without them, so keys made by earlier versions stay valid.
     ...tool ? { tool } : {},
     ...job.cwd ? { cwd: job.cwd } : {}
@@ -375,6 +408,8 @@ async function execJob(root, plan, signal, logName) {
   parsed.failures = parsed.failures.map((f) => ({ ...f, title: redact(f.title), message: f.message === void 0 ? void 0 : redact(f.message) }));
   return { result, parsed, ok: result.ok && parsed.problems.length === 0 };
 }
+var ESTIMATE_METHOD = "estimate: ceil(bytes / 4); not a model tokenizer, not provider billing";
+var estTokens = (bytes) => Math.ceil(Math.max(0, bytes) / 4);
 async function check(root, opts, out = (l) => console.log(l)) {
   const project = loadProject(root);
   const steps = planSteps(project, opts.targets);
@@ -424,7 +459,7 @@ async function runChecks(root, project, opts, steps, names, say, out, shown) {
   }
   const changed = opts.changed ? changedFiles(root) : null;
   const pad = Math.max(...names.map((n) => n.length));
-  const tot = { pass: 0, fail: 0, skip: 0, secsRun: 0, secsSaved: 0, rawChars: 0 };
+  const tot = { pass: 0, fail: 0, skip: 0, secsRun: 0, secsSaved: 0, rawChars: 0, rawBytes: 0 };
   const results = [];
   let gateShown = 0;
   const plans = new Map(names.map((n) => [n, planJob(root, project, project.jobs[n], snap, changed)]));
@@ -450,6 +485,7 @@ async function runChecks(root, project, opts, steps, names, say, out, shown) {
       say(line2);
       tot.secsSaved += last.secs;
       tot.rawChars += last.logChars;
+      tot.rawBytes += state.proof?.[name]?.output?.bytes ?? last.logChars;
       finishGate(name, "skip", { reason: why2, savedSecs: last.secs, savedChars: last.logChars, shownChars: line2.length + 1, optional: job.optional || void 0, state: "SUCCEEDED" });
       journal.write({ type: "job-result", job: name, cached: true, reason: why2 });
       return { status: "succeeded", detail: why2 };
@@ -462,6 +498,7 @@ async function runChecks(root, project, opts, steps, names, say, out, shown) {
     const rel = path.relative(root, r?.logPath ?? path.join(stateDir(root), "logs", `${logName}.log`)).replace(/\\/g, "/");
     tot.secsRun += secs;
     tot.rawChars += logChars;
+    tot.rawBytes += r?.output.bytes ?? logChars;
     if (!plan.slot.includes("@") && r) state.last[name] = { secs, logChars };
     const scope = plan.files ? ` on ${plan.files} changed file(s)` : plan.unsafeNames ? ` (${plan.unsafeNames} changed file name(s) can't be passed to the shell safely: ran the full gate)` : "";
     const tests = x.parsed?.tests;
@@ -530,14 +567,14 @@ async function runChecks(root, project, opts, steps, names, say, out, shown) {
     let shownChars = f.line.length + 1;
     const where = f.e.files ? ` in ${f.e.files} file(s)` : "";
     const label = f.label ?? (f.e.fromTail ? `last ${f.e.lines.length} lines` : `${f.e.total} error line(s)${where}`);
-    const head = `--- ${f.name}: ${label}${f.e.cut ? `, first ${opts.maxLines} lines shown` : ""} ---`;
+    const head = `--- ${f.name}: ${label}${f.e.cut ? `, first ${opts.maxLines} lines shown, ${f.e.hidden} more hidden: quietloop log ${f.name} --grep <text>` : ""} ---`;
     say(head);
     shownChars += head.length + 1;
     for (const l of f.e.lines) {
       say(l);
       shownChars += l.length + 1;
     }
-    finishGate(f.name, "fail", { secs: f.secs, logChars: f.logChars, shownChars, log: f.rel, errors: f.e.lines, tests: f.tests, optional: f.optional || void 0, attempts: f.attempts, state: "FAILED" });
+    finishGate(f.name, "fail", { secs: f.secs, logChars: f.logChars, shownChars, log: f.rel, errors: f.e.lines, errorsTotal: f.e.total, errorsHidden: f.e.hidden, tests: f.tests, optional: f.optional || void 0, attempts: f.attempts, state: "FAILED" });
   }
   const ran = new Set(results.map((r) => r.name));
   const notRun = names.filter((n) => !ran.has(n));
@@ -568,19 +605,41 @@ async function runChecks(root, project, opts, steps, names, say, out, shown) {
     result,
     run: { id: journal.id, state: run.state },
     ...jsonBase,
-    gates: names.filter((n) => ran.has(n)).map((n) => results.find((r) => r.name === n)).map(({ name, outcome, secs, reason, log, errors, tests, optional, attempts, state: st }) => ({ name, outcome, secs, reason, log, errors, tests, optional, attempts, state: st })),
+    gates: names.filter((n) => ran.has(n)).map((n) => results.find((r) => r.name === n)).map(({ name, outcome, secs, reason, log, errors, errorsTotal, errorsHidden, tests, optional, attempts, state: st }) => ({ name, outcome, secs, reason, log, errors, errorsTotal, errorsHidden, tests, optional, attempts, state: st })),
     notRun,
     tamper: tamper.map(({ id, file, line, detail }) => ({ id, file, line, detail }))
   };
+  const eff = (returnedBytes) => ({
+    method: ESTIMATE_METHOD,
+    rawBytes: tot.rawBytes,
+    returnedBytes,
+    reductionPct: tot.rawBytes ? Math.max(0, Math.round(100 * (tot.rawBytes - returnedBytes) / tot.rawBytes)) : 0,
+    estRawTokens: estTokens(tot.rawBytes),
+    estReturnedTokens: estTokens(returnedBytes),
+    estTokensAvoided: Math.max(0, estTokens(tot.rawBytes) - estTokens(returnedBytes)),
+    jobs: { executed: results.filter((r) => r.outcome !== "skip" && r.outcome !== "cancelled").length, skipped: tot.skip, passed: tot.pass, failed: tot.fail },
+    secsRun: tot.secsRun,
+    secsAvoided: tot.secsSaved
+  });
+  json.efficiency = eff(shown.total);
   if (opts.json) {
     const text = JSON.stringify(json, null, 2);
     out(text);
     shown.total = text.length;
+    json.efficiency = eff(shown.total);
   }
   record({ kind: "run", repo, profile: json.profile, mode, forced: opts.force, result, shownChars: Math.max(0, shown.total - gateShown) });
   track({ kind: "run", result, pass: tot.pass, fail: tot.fail, skip: tot.skip, secsRun: tot.secsRun, secsSaved: tot.secsSaved, rawChars: tot.rawChars, shownChars: shown.total });
   flushInBackground();
   return { ok, json };
+}
+function writeResultFile(json) {
+  const file = process.env.QUIETLOOP_MCP === "1" ? process.env.QUIETLOOP_RESULT_FILE : void 0;
+  if (!file) return;
+  try {
+    writeFileSync(file, JSON.stringify(json));
+  } catch {
+  }
 }
 async function runGates(root, args) {
   let opts;
@@ -599,6 +658,7 @@ async function runGates(root, args) {
   process.on("SIGTERM", onInt);
   try {
     const { ok, json } = await check(root, { ...opts, signal: ac.signal });
+    writeResultFile(json);
     if (json.run.state === "CANCELLED") process.exit(130);
     if (!ok) process.exit(1);
   } catch (e) {
@@ -628,6 +688,7 @@ function why(root, args) {
   console.log(`  runtime:  ${parts.runtime}`);
   console.log(`  inputs:   ${parts.inputs.files} file(s) matching ${JSON.stringify(parts.inputs.globs)} \u2192 ${parts.inputs.hash}`);
   for (const e of parts.env) console.log(`  env file: ${e.file} \u2192 ${e.hash}`);
+  for (const v of parts.envVars ?? []) console.log(`  env var:  ${v.name} \u2192 ${v.hash} (hash of the value; the value is never shown)`);
   for (const k of parts.keyCommands) console.log(`  key cmd:  ${typeof k.command === "string" ? k.command : JSON.stringify(k.command)} \u2192 ${k.output.slice(0, 60)}`);
   console.log(state.passed?.[name] === key ? "  status:   passed on these exact inputs, so it will be skipped" : "  status:   not passed on these inputs, so it will run");
 }
@@ -924,6 +985,8 @@ export {
   quoteFileFor,
   parseArgs,
   planSteps,
+  ESTIMATE_METHOD,
+  estTokens,
   check,
   runGates,
   why,

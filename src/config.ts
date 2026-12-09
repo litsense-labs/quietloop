@@ -51,6 +51,9 @@ const GuardSchema = z.object({
 }).strict();
 const HookSchema = z.object({ enabled: z.boolean().optional(), profile: Name.optional(), changed: z.boolean().optional() }).strict();
 
+// Environment variable names for the cache key (a changed value re-runs the checks; the value itself is never stored or shown).
+const EnvVars = z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/, "an environment variable name")).max(30);
+
 // .claude/gates.json, as written by quietloop 0.1–0.8.
 const LegacyGate = z.union([
   Command,
@@ -67,6 +70,7 @@ const LegacySchema = z.object({
   gates: z.record(Name, LegacyGate),
   profiles: z.record(Name, z.array(Step).min(1).max(100)).optional(),
   env: z.array(RepoPath).max(50).optional(),
+  envVars: EnvVars.optional(),
   keyCommands: z.array(Command).max(20).optional(),
   reviewTriggers: Globs.optional(),
   guard: GuardSchema.optional(),
@@ -124,6 +128,7 @@ const YmlSchema = z.object({
   jobs: z.record(Name, JobYml),
   workflows: z.record(Name, WorkflowYml).optional(),
   env: z.array(RepoPath).max(50).optional(),
+  envVars: EnvVars.optional(),
   keyCommands: z.array(z.union([Command, Argv])).max(20).optional(),
   reviewTriggers: Globs.optional(),
   guard: GuardSchema.optional(),
@@ -154,7 +159,7 @@ function compileLegacy(data: z.output<typeof LegacySchema>, file: string, sha256
   for (const [name, items] of Object.entries(data.profiles ?? {})) workflows[name] = { name, steps: steps(items), concurrency: null };
   return {
     source: "gates.json", file, sha256, name: path.basename(root), jobs, workflows,
-    env: data.env ?? [], keyCommands: data.keyCommands ?? [], reviewTriggers: data.reviewTriggers ?? [],
+    env: data.env ?? [], envVars: data.envVars ?? [], keyCommands: data.keyCommands ?? [], reviewTriggers: data.reviewTriggers ?? [],
     guard: (data.guard ?? {}) as GuardConfig, hook: (data.hook ?? {}) as HookConfig,
   };
 }
@@ -186,7 +191,7 @@ function compileYml(data: z.output<typeof YmlSchema>, file: string, sha256: stri
   }
   return {
     source: "quietloop.yml", file, sha256, name: data.project?.name ?? path.basename(root), jobs, workflows,
-    env: data.env ?? [], keyCommands: data.keyCommands ?? [], reviewTriggers: data.reviewTriggers ?? [],
+    env: data.env ?? [], envVars: data.envVars ?? [], keyCommands: data.keyCommands ?? [], reviewTriggers: data.reviewTriggers ?? [],
     guard: (data.guard ?? {}) as GuardConfig, hook: (data.hook ?? {}) as HookConfig,
   };
 }

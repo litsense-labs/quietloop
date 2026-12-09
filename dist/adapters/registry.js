@@ -1,4 +1,4 @@
-// quietloop 0.9.1: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.10.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
@@ -7,10 +7,10 @@ import {
   adapterProblems,
   findPackage,
   getAdapter
-} from "../chunks/chunk-YYDY5RET.js";
-import "../chunks/chunk-6WVJVLQL.js";
-import "../chunks/chunk-QSGZTHU6.js";
-import "../chunks/chunk-CILVSUOC.js";
+} from "../chunks/chunk-RZZNESH6.js";
+import "../chunks/chunk-PP3IMU3B.js";
+import "../chunks/chunk-JZAEBEAB.js";
+import "../chunks/chunk-CQML7SSN.js";
 export {
   ADAPTERS,
   adapterOptions,

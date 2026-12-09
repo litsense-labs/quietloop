@@ -19,7 +19,11 @@ Use `run` when a job or workflow name is also a command name (for example a job 
 
 ### `quietloop why <job>`
 
-What the job's cache key is made of (inputs, command, tool version, Node.js version, env files, key commands) and whether the next run will skip it.
+What the job's cache key is made of (inputs, command, tool version, Node.js version, env files, env var hashes, key commands) and whether the next run will skip it.
+
+### `quietloop log <job> [--grep <text>] [--lines a-b] [--tail n] [--max n] [--context n] [--json]`
+
+A bounded slice of a job's full log, so you can read the lines you need instead of the whole file. Default 60 lines, at most 400; `--grep` is a case-insensitive text match with `--context` lines around each hit. Output starts with how many lines were returned, how many matched and how many were left out. Logs are local and already redacted; only job logs of this repository can be read.
 
 ### `quietloop status [<run-id>|last] [--brief] [--json]`
 
@@ -85,6 +89,7 @@ For CI: runs the workflow (default `full`), then writes `quietloop-receipt.json`
 | `quietloop mcp` | MCP server over stdio (below). |
 | `quietloop install-skill` | Copies the Claude Code skill to `~/.claude/skills/quietloop`. |
 | `quietloop report [--days N] [--out <file>]` | Local report of time and tokens saved. |
+| `quietloop report --efficiency [--days N] [--json] [--out <file>]` | Output reduction, estimated tokens avoided, cache hit rate, time saved, run success rate and MCP reply sizes, compared with the previous period. Estimates (bytes ÷ 4), not provider billing. |
 | `quietloop telemetry on\|off\|status` | Anonymous usage counts. |
 | `quietloop --version`, `--help` | |
 
@@ -94,8 +99,9 @@ For CI: runs the workflow (default `full`), then writes `quietloop-receipt.json`
 
 | Tool | Arguments | Runs |
 |---|---|---|
-| `run_checks` | `profile`, `gates[]`, `changed` | `quietloop <profile or gates> [--changed]` |
-| `run_workflow` | `workflow` (required), `changed` | `quietloop run <workflow>` |
+| `run_checks` | `profile`, `gates[]`, `changed`, `detail` | `quietloop <profile or gates> [--changed] [--max-lines N]` |
+| `run_workflow` | `workflow` (required), `changed`, `detail` | `quietloop run <workflow> [--changed] [--max-lines N]` |
+| `get_job_log` | `job` (required), `grep`, `lines`, `tail`, `max`, `context` | `quietloop log <job> ...` |
 | `detect_project` | | `quietloop detect` |
 | `list_workflows` | | `quietloop workflows` |
 | `validate_workflow` | | `quietloop validate` |
@@ -105,5 +111,18 @@ For CI: runs the workflow (default `full`), then writes `quietloop-receipt.json`
 | `receipt` | `base`, `workflow` | `quietloop receipt` |
 | `verify_receipt` | `file` (required) | `quietloop verify-receipt <file>` |
 | `review_scope` | `base` | `quietloop review-scope` |
+
+### Response profiles (`detail`)
+
+`run_checks` and `run_workflow` take `detail`: `compact`, `standard` (default, the same text as before), `detailed` or `full`. The checks and their evidence are identical in every profile; only how much text comes back differs. A failing mandatory job, its name, a guard finding and a policy block are shown in every profile.
+
+| Profile | Green | Red |
+|---|---|---|
+| `compact` | one line (`PASS quick: 2 ran, 3 cached`) plus structured data | one line, each failed job with up to 6 lines, a pointer to `get_job_log`, guard findings, structured data |
+| `standard` | what the command line prints | the same, 40 lines per job |
+| `detailed` | as standard | 120 lines per job |
+| `full` | as standard | up to 400 lines per job |
+
+The non-default profiles also return a small `structuredContent` object (`result`, `ran`, `cached`, and for failures `run` and `failed[]` with line counts). Everything past the cap is reachable with `get_job_log`, which returns at most 400 lines per call.
 
 There is deliberately no tool to pin or unpin the policy, import a claimed result, edit the config, skip a mandatory job or deploy. Those are a person's decisions.

@@ -1,4 +1,4 @@
-// quietloop 0.9.1: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.10.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
@@ -8,22 +8,26 @@ import {
   stop,
   turnStart,
   uninstallHooks
-} from "./chunks/chunk-WLQIU5FA.js";
+} from "./chunks/chunk-Z7RJKCF5.js";
 import {
   init
-} from "./chunks/chunk-IPNI7PSB.js";
+} from "./chunks/chunk-GUU4EEZT.js";
+import {
+  logCommand
+} from "./chunks/chunk-CUFRPEIB.js";
 import {
   serve
-} from "./chunks/chunk-B2VBBJCK.js";
-import "./chunks/chunk-LFPDOTXH.js";
+} from "./chunks/chunk-KQDHALJF.js";
+import "./chunks/chunk-BGQFP4PD.js";
+import "./chunks/chunk-SAB3HWDK.js";
 import {
   ciCommand
-} from "./chunks/chunk-PYNPF6LL.js";
+} from "./chunks/chunk-IRTRAC24.js";
 import {
   importCommand,
   receiptCommand,
   verifyReceiptCommand
-} from "./chunks/chunk-2OGX5JGI.js";
+} from "./chunks/chunk-XFXUQTNO.js";
 import {
   detectCommand,
   policyCommand,
@@ -31,7 +35,7 @@ import {
   statusCommand,
   validateCommand,
   workflowsCommand
-} from "./chunks/chunk-J5G2JT53.js";
+} from "./chunks/chunk-OB44M3KP.js";
 import {
   guardCommand,
   repoRoot,
@@ -39,29 +43,31 @@ import {
   reviewScope,
   runGates,
   why
-} from "./chunks/chunk-UFXBC33F.js";
-import "./chunks/chunk-NA337HZB.js";
-import "./chunks/chunk-JW75JUQN.js";
+} from "./chunks/chunk-DU265TDM.js";
+import "./chunks/chunk-OB2J6B74.js";
+import "./chunks/chunk-YHQUICSZ.js";
 import {
   flush,
   setTelemetry,
   telemetryStatus
-} from "./chunks/chunk-UOLOUQWV.js";
+} from "./chunks/chunk-CYBJ74DG.js";
 import {
-  buildReport
-} from "./chunks/chunk-UZLSDCLI.js";
+  buildEfficiencyReport,
+  buildReport,
+  efficiencyReport
+} from "./chunks/chunk-WHT3WBHU.js";
 import {
   VERSION,
   packageRoot
-} from "./chunks/chunk-RHRTBND5.js";
+} from "./chunks/chunk-AUN4KBRI.js";
 import {
   rawGuardConfig
-} from "./chunks/chunk-V4UMUTNM.js";
-import "./chunks/chunk-YYDY5RET.js";
-import "./chunks/chunk-6WVJVLQL.js";
-import "./chunks/chunk-QAPKQD5N.js";
-import "./chunks/chunk-QSGZTHU6.js";
-import "./chunks/chunk-CILVSUOC.js";
+} from "./chunks/chunk-MY4WAFOK.js";
+import "./chunks/chunk-RZZNESH6.js";
+import "./chunks/chunk-PP3IMU3B.js";
+import "./chunks/chunk-RTXOQNZR.js";
+import "./chunks/chunk-JZAEBEAB.js";
+import "./chunks/chunk-CQML7SSN.js";
 
 // src/cli.ts
 import { writeFileSync, mkdirSync, copyFileSync } from "node:fs";
@@ -80,6 +86,8 @@ Running checks
   quietloop why <job>                          what the cache key is made of, and whether it will skip
   quietloop status [<run-id>|last] [--brief] [--json]
                                                one run: state, jobs, attempts, failure lines
+  quietloop log <job> [--grep <text>] [--lines a-b] [--tail n] [--max n] [--context n] [--json]
+                                               a bounded slice of a job's full log (default 60 lines, at most 400)
   quietloop runs [--json]                      recent runs, newest first
 
 Config and policy
@@ -111,6 +119,9 @@ Agents and local stats
   quietloop mcp                                MCP server (stdio) for any agent
   quietloop install-skill                      install the Claude Code skill into ~/.claude/skills
   quietloop report [--days N] [--out <file>]   savings report from local stats in ~/.quietloop (default 7 days)
+  quietloop report --efficiency [--days N] [--json] [--out <file>]
+                                               output reduction, estimated tokens avoided, cache hit rate, time saved,
+                                               compared with the previous period (estimates, not billing)
   quietloop telemetry [on|off|status]          anonymous usage counts (on by default; DO_NOT_TRACK=1 also turns it off)
   quietloop --version | --help`;
 var args = process.argv.slice(2);
@@ -130,7 +141,8 @@ if (cmd === "--help" || cmd === "-h" || cmd === "help") {
     console.error("--days must be a positive number");
     process.exit(2);
   }
-  const text = buildReport(days);
+  const eff = args.includes("--efficiency");
+  const text = eff ? args.includes("--json") ? JSON.stringify(efficiencyReport(days), null, 2) + "\n" : buildEfficiencyReport(days) : buildReport(days);
   const outFile = opt("--out");
   if (outFile) {
     writeFileSync(outFile, text);
@@ -199,6 +211,7 @@ if (cmd === "--help" || cmd === "-h" || cmd === "help") {
     else if (cmd === "workflows") workflowsCommand(root, rest);
     else if (cmd === "validate") validateCommand(root, rest);
     else if (cmd === "status") statusCommand(root, rest);
+    else if (cmd === "log") logCommand(root, rest);
     else if (cmd === "runs") runsCommand(root, rest);
     else if (cmd === "detect") detectCommand(root, rest);
     else if (cmd === "policy") policyCommand(root, rest);
