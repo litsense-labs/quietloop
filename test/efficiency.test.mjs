@@ -45,7 +45,7 @@ const NOISY_FAIL = [
   'for (let i=0;i<300;i++) console.log("FAIL tests/a"+(i%9)+".test.ts > suite > case "+i);',
   'for (let i=0;i<40;i++){ console.log("AssertionError: expected "+i+" to be 2"); console.log("    at Object.<anonymous> (/x/src/z.test.ts:"+i+":5)"); }',
   'for (let i=0;i<3000;i++) console.log("noise line "+i+" timing "+i+"ms");',
-  "process.exit(1);",
+  "process.exitCode = 1;", // not process.exit(1): on Linux it would cut off piped output
 ].join("\n");
 const NOISY_OK = 'for (let i=0;i<4000;i++) console.log("  ok test number "+i);\n';
 const YML = `version: 1
@@ -471,7 +471,7 @@ jobs:
   unit: { run: [node, unit.js] }
 workflows:
   quick: [[unit]]
-`, { "unit.js": "const v = require('fs').readFileSync('value.txt','utf8').trim();\nfor (let i=0;i<500;i++) console.log('log noise '+i);\nif (v !== 'ok') { console.log('AssertionError: expected '+v+' to be ok'); console.log('    at Object.<anonymous> (/repo/unit.test.ts:7:3)'); process.exit(1); }\n", "value.txt": "bad\n" });
+`, { "unit.js": "const v = require('fs').readFileSync('value.txt','utf8').trim();\nfor (let i=0;i<500;i++) console.log('log noise '+i);\nif (v !== 'ok') { console.log('AssertionError: expected '+v+' to be ok'); console.log('    at Object.<anonymous> (/repo/unit.test.ts:7:3)'); process.exitCode = 1; }\n", "value.txt": "bad\n" });
   const s = mcpSession(dir);
   try {
     const init = await s.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "codex-or-claude-code", version: "1" } });
