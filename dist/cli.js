@@ -1,11 +1,11 @@
-// quietloop 0.11.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.11.1: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
   savings,
   savingsHtml,
   savingsText
-} from "./chunks/chunk-MPHQ2VRV.js";
+} from "./chunks/chunk-Q6QU4Z7O.js";
 import {
   defaultSettingsPath,
   hooksInstalled,
@@ -13,26 +13,26 @@ import {
   stop,
   turnStart,
   uninstallHooks
-} from "./chunks/chunk-FNTZ3KNQ.js";
+} from "./chunks/chunk-PT5ZTNXN.js";
 import {
   init
-} from "./chunks/chunk-T3YRXAIW.js";
+} from "./chunks/chunk-F3BGWJOZ.js";
 import {
   logCommand
-} from "./chunks/chunk-Y6ZXRNEO.js";
+} from "./chunks/chunk-EXXGLEMJ.js";
 import {
   serve
-} from "./chunks/chunk-IIQTPOAK.js";
-import "./chunks/chunk-4C5GJ5XM.js";
-import "./chunks/chunk-ENTOLY2Q.js";
+} from "./chunks/chunk-4ZBTQIAF.js";
+import "./chunks/chunk-HYAQ2BFR.js";
+import "./chunks/chunk-YNPJPIK6.js";
 import {
   ciCommand
-} from "./chunks/chunk-IAB2NK5R.js";
+} from "./chunks/chunk-RW3DNZJ7.js";
 import {
   importCommand,
   receiptCommand,
   verifyReceiptCommand
-} from "./chunks/chunk-TUTNQSRG.js";
+} from "./chunks/chunk-MAKQBTD7.js";
 import {
   detectCommand,
   policyCommand,
@@ -40,7 +40,8 @@ import {
   statusCommand,
   validateCommand,
   workflowsCommand
-} from "./chunks/chunk-OGZMRD3B.js";
+} from "./chunks/chunk-FWPJNUXM.js";
+import "./chunks/chunk-5BL3TTVO.js";
 import {
   guardCommand,
   repoRoot,
@@ -48,31 +49,30 @@ import {
   reviewScope,
   runGates,
   why
-} from "./chunks/chunk-2CZ5VVC6.js";
-import "./chunks/chunk-PMSZZIFY.js";
-import "./chunks/chunk-DGEYKQR5.js";
+} from "./chunks/chunk-4VIHGMUT.js";
+import "./chunks/chunk-SO7PLK6F.js";
+import "./chunks/chunk-N4OI6MOP.js";
 import {
   flush,
   setTelemetry,
   telemetryStatus
-} from "./chunks/chunk-2Z3RN46M.js";
+} from "./chunks/chunk-L36AL3MD.js";
+import "./chunks/chunk-IBIYSEEP.js";
+import {
+  VERSION,
+  packageRoot
+} from "./chunks/chunk-CZTQ3RNX.js";
 import {
   buildEfficiencyReport,
   buildReport,
   efficiencyReport
-} from "./chunks/chunk-IES4S7ZU.js";
-import {
-  VERSION,
-  packageRoot
-} from "./chunks/chunk-XBCIWLNK.js";
-import {
-  rawGuardConfig
-} from "./chunks/chunk-4AINSUAK.js";
-import "./chunks/chunk-2RI2X7FG.js";
-import "./chunks/chunk-TOHS4GT2.js";
-import "./chunks/chunk-UNV5CKTB.js";
-import "./chunks/chunk-QLFVQ7MF.js";
-import "./chunks/chunk-ZFSYF5GC.js";
+} from "./chunks/chunk-TPHIYMZ7.js";
+import "./chunks/chunk-ACR3BGUZ.js";
+import "./chunks/chunk-YZDPU7NN.js";
+import "./chunks/chunk-U6V6DTTE.js";
+import "./chunks/chunk-G5XGN6KY.js";
+import "./chunks/chunk-E3CWBKMM.js";
+import "./chunks/chunk-LXU4AH3T.js";
 
 // src/cli.ts
 import { writeFileSync, mkdirSync, copyFileSync } from "node:fs";
@@ -229,7 +229,7 @@ if (cmd === "--help" || cmd === "-h" || cmd === "help") {
     else if (cmd === "verify-receipt") verifyReceiptCommand(root, rest);
     else if (cmd === "import") importCommand(root, rest);
     else if (cmd === "ci") process.exitCode = await ciCommand(root, rest);
-    else if (cmd === "guard") guardCommand(root, rest, () => rawGuardConfig(root).guard ?? {});
+    else if (cmd === "guard") guardCommand(root, rest);
     else if (cmd === "workflows") workflowsCommand(root, rest);
     else if (cmd === "validate") validateCommand(root, rest);
     else if (cmd === "status") statusCommand(root, rest);

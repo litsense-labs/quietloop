@@ -459,6 +459,28 @@ test("policy: in CI the expected fingerprint comes from QUIETLOOP_POLICY_SHA256"
   } finally { rm(dir); }
 });
 
+test("policy: QUIETLOOP_POLICY_SHA256 can't override a local pin", () => {
+  const dir = repo(GOOD, { "src/a.js": "1\n" });
+  const home = mkdtempSync(path.join(tmpdir(), "ql-pin-env-"));
+  try {
+    process.env.QUIETLOOP_HOME = home;
+    writePin(dir, loadProject(dir));
+    const wrong = pinStatus(dir, loadProject(dir), { QUIETLOOP_POLICY_SHA256: "0".repeat(64) });
+    assert.equal(wrong.state, "mismatch", "both must match");
+    assert.equal(wrong.source, "env");
+    assert.equal(pinStatus(dir, loadProject(dir), { QUIETLOOP_POLICY_SHA256: wrong.fingerprint }).source, "local");
+    assert.equal(pinStatus(dir, loadProject(dir), {}).state, "match");
+    // an agent weakens the check, then sets the variable to the new fingerprint
+    writeFileSync(path.join(dir, "quietloop.yml"), GOOD.replace("retries: 1", "retries: 1\n    optional: true"));
+    const fp = policyFingerprint(loadProject(dir));
+    const s = pinStatus(dir, loadProject(dir), { QUIETLOOP_POLICY_SHA256: fp });
+    assert.equal(s.state, "mismatch");
+    assert.equal(s.source, "local");
+    assert.equal(s.expected, wrong.fingerprint);
+    assert.match(cli(dir, ["full"], { QUIETLOOP_HOME: home, QUIETLOOP_POLICY_SHA256: fp }).stdout, /POLICY: BLOCKED/);
+  } finally { delete process.env.QUIETLOOP_HOME; rm(dir); rm(home); }
+});
+
 // ---------------------------------------------------------------- claims (import) and receipt v3
 
 test("import: a JUnit result from elsewhere is a CLAIM: the receipt says so and the verdict is verified-with-claims", () => {

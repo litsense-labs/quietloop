@@ -1,4 +1,4 @@
-// quietloop 0.11.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.11.1: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
@@ -6,14 +6,15 @@ import {
   buildReceipt,
   inToto,
   toMarkdown
-} from "./chunk-TUTNQSRG.js";
+} from "./chunk-MAKQBTD7.js";
 import {
   check,
   parseArgs
-} from "./chunk-2CZ5VVC6.js";
+} from "./chunk-4VIHGMUT.js";
 import {
-  loadProject
-} from "./chunk-4AINSUAK.js";
+  blocks,
+  guardSettings
+} from "./chunk-SO7PLK6F.js";
 
 // src/ci.ts
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -73,6 +74,7 @@ async function ciCommand(root, args, env = process.env) {
     console.error("quietloop ci runs whole checks; --changed is for local work.");
     return 2;
   }
+  opts.guardBase = base ?? "HEAD";
   let checksOk;
   let failedChecks = [];
   try {
@@ -84,7 +86,7 @@ async function ciCommand(root, args, env = process.env) {
     return 2;
   }
   if (!base) console.log("No earlier commit to compare with (a new branch?): the tamper guard looked only at uncommitted changes.");
-  const r = buildReceipt(root, { base: base ?? void 0, workflow: opts.targets.length === 1 ? opts.targets[0] : void 0 });
+  const r = buildReceipt(root, { base: base ?? "HEAD", workflow: opts.targets.length === 1 ? opts.targets[0] : void 0 });
   const dir = path.resolve(root, out ?? (env.RUNNER_TEMP ? path.join(env.RUNNER_TEMP, "quietloop") : path.join(".claude", "state")));
   mkdirSync(dir, { recursive: true });
   const file = (ext) => path.join(dir, `quietloop-receipt.${ext}`);
@@ -92,7 +94,7 @@ async function ciCommand(root, args, env = process.env) {
   writeFileSync(file("json"), JSON.stringify(r, null, 2) + "\n");
   writeFileSync(file("intoto.json"), JSON.stringify(inToto(r), null, 2) + "\n");
   writeFileSync(file("md"), md);
-  const block = Boolean(loadProject(root).guard.block);
+  const block = blocks(guardSettings(root, base && mergeBase(root, base) || "HEAD"));
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, md + "\n");
   if (env.GITHUB_ACTIONS === "true") for (const line of annotations(r, failedChecks, block)) console.log(line);
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `verdict=${r.verdict}

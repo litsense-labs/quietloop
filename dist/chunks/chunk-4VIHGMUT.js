@@ -1,43 +1,51 @@
-// quietloop 0.11.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.11.1: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
+import {
+  blocks,
+  findBase,
+  guardSettings,
+  namedBase
+} from "./chunk-SO7PLK6F.js";
+import {
+  pinStatus,
+  workflowFingerprint
+} from "./chunk-N4OI6MOP.js";
+import {
+  flushInBackground,
+  track
+} from "./chunk-L36AL3MD.js";
 import {
   Journal,
   acquireLock,
   markInterrupted
-} from "./chunk-PMSZZIFY.js";
-import {
-  pinStatus,
-  workflowFingerprint
-} from "./chunk-DGEYKQR5.js";
-import {
-  flushInBackground,
-  track
-} from "./chunk-2Z3RN46M.js";
+} from "./chunk-IBIYSEEP.js";
 import {
   maybeWeeklyReport,
   record
-} from "./chunk-IES4S7ZU.js";
+} from "./chunk-TPHIYMZ7.js";
 import {
   loadProject
-} from "./chunk-4AINSUAK.js";
+} from "./chunk-ACR3BGUZ.js";
 import {
   adapterOptions,
   getAdapter
-} from "./chunk-2RI2X7FG.js";
+} from "./chunk-YZDPU7NN.js";
 import {
   runGraph
-} from "./chunk-UNV5CKTB.js";
+} from "./chunk-G5XGN6KY.js";
 import {
   ExecError,
   redact,
   resolveProgram,
   runProcess
-} from "./chunk-QLFVQ7MF.js";
+} from "./chunk-E3CWBKMM.js";
 
 // src/guard.ts
 import { execFileSync } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
+import { readFileSync as readFileSync2 } from "node:fs";
+import path2 from "node:path";
 
 // src/gate.ts
 import { spawnSync } from "node:child_process";
@@ -250,6 +258,7 @@ function loadState(root) {
     return { passed: {}, failed: {}, last: {}, reviewed: null };
   }
 }
+var hasState = (root) => existsSync(path.join(root, ".claude", "state", "gates.json"));
 function saveState(root, state) {
   writeFileSync(path.join(stateDir(root), "gates.json"), JSON.stringify(state, null, 2));
 }
@@ -663,17 +672,32 @@ async function runChecks(root, project, opts, steps, names, say, out, shown) {
   const notRun = names.filter((n) => !ran.has(n));
   if (notRun.length) say(`(not run: ${notRun.join(", ")})`);
   let tamper = [];
+  let committed = [];
+  const since = opts.guardBase && namedBase(root, opts.guardBase) || findBase(root);
+  const settings = guardSettings(root, since.commit);
   try {
-    tamper = guard(root, project.guard);
+    tamper = guard(root, settings);
+    const listed = new Set(tamper.map((f) => `${f.id}|${f.file}`));
+    if (since.ref !== "HEAD") committed = guard(root, settings, since.commit).filter((f) => !listed.has(`${f.id}|${f.file}`));
   } catch {
-    tamper = [];
   }
+  const list = (found) => {
+    for (const f of found.slice(0, 10)) say(`  ${formatFinding(f)}`);
+    if (found.length > 10) say(`  ... ${found.length - 10} more: quietloop guard`);
+  };
   if (tamper.length) {
-    say(`GUARD: ${tamper.length} possible test/check tampering finding(s) since HEAD${project.guard.block ? "" : " (warning)"}:`);
-    for (const f of tamper.slice(0, 10)) say(`  ${formatFinding(f)}`);
-    if (tamper.length > 10) say(`  ... ${tamper.length - 10} more: quietloop guard`);
+    say(`GUARD: ${tamper.length} possible test/check tampering finding(s) since HEAD${blocks(settings) ? "" : " (warning)"}:`);
+    list(tamper);
   }
-  const blockedByGuard = Boolean(project.guard.block && tamper.length);
+  if (committed.length) {
+    const what = `GUARD: ${committed.length}${tamper.length ? " more" : ""} already committed since ${since.ref}`;
+    if (blocks(settings)) {
+      say(`${what}:`);
+      list(committed);
+    } else say(`${what}: quietloop guard${opts.guardBase ? ` --base ${since.ref}` : ""}`);
+  }
+  tamper = [...tamper, ...committed];
+  const blockedByGuard = blocks(settings) && tamper.length > 0;
   const ok = run.state === "SUCCEEDED" && !blockedByGuard;
   const result = ok ? "pass" : "fail";
   const reasons = [
@@ -778,6 +802,8 @@ function why(root, args) {
   for (const k of parts.keyCommands) console.log(`  key cmd:  ${typeof k.command === "string" ? k.command : JSON.stringify(k.command)} \u2192 ${k.output.slice(0, 60)}`);
   console.log(state.passed?.[name] === key ? "  status:   passed on these exact inputs, so it will be skipped" : "  status:   not passed on these inputs, so it will run");
 }
+var REVIEW_NOISE = ["**/*.md", "**/*.mdx", "docs/**", "**/package-lock.json", "**/yarn.lock", "**/pnpm-lock.yaml", "**/bun.lock", "**/bun.lockb", "**/Cargo.lock", "**/poetry.lock", "**/go.sum", "**/*.snap", "**/*.min.js", "**/*.min.css", "**/*.map"];
+var isReviewNoise = matcher(REVIEW_NOISE);
 var reviewEvent = (result) => ({ kind: "review", result, pass: 0, fail: 0, skip: 0, secsRun: 0, secsSaved: 0, rawChars: 0, shownChars: 0 });
 function reviewScope(root, args) {
   const project = loadProject(root);
@@ -803,15 +829,17 @@ function reviewScope(root, args) {
     console.log(`REVIEW: already done for this exact code (tree ${tree.slice(0, 8)})`);
     return;
   }
-  let diff = git(["diff", base], { cwd: root });
-  for (const f of untracked) {
+  const noise = files.filter(isReviewNoise);
+  let diff = git(["diff", "-U1", base, "--", ".", ...REVIEW_NOISE.map((g) => ":(exclude,glob)" + g)], { cwd: root });
+  for (const f of untracked.filter((u) => !isReviewNoise(u))) {
     diff += git(["diff", "--no-index", "--", "/dev/null", f], { cwd: root, allowFail: true });
   }
   const diffPath = path.join(stateDir(root), "review.diff");
   writeFileSync(diffPath, diff);
   const hits = project.reviewTriggers.length ? files.filter(matcher(project.reviewTriggers)) : [];
   console.log(`REVIEW SCOPE vs ${bi >= 0 ? args[bi + 1] : "HEAD"}: ${files.length} file(s), ${diff.split("\n").length} diff lines -> ${path.relative(root, diffPath).replace(/\\/g, "/")}`);
-  for (const f of files) console.log(`  ${hits.includes(f) ? "!" : " "} ${f}`);
+  for (const f of files) console.log(`  ${hits.includes(f) ? "!" : noise.includes(f) ? "~" : " "} ${f}`);
+  if (noise.length) console.log(`  (~ = ${noise.length} prose/lockfile/generated file(s) left out of the diff)`);
   console.log(hits.length ? `REVIEW: NEEDED (${hits.length} risky file(s), marked !). Give the reviewer .claude/state/review.diff.` : "REVIEW: optional (no risky paths touched).");
   record({ kind: "review", repo, outcome: hits.length ? "needed" : "optional", files: files.length });
   track(reviewEvent(hits.length ? "needed" : "optional"));
@@ -917,13 +945,15 @@ function parseDiff(text) {
   const files = /* @__PURE__ */ new Map();
   let cur = null;
   let newLine = 0;
+  let header = true;
   for (const raw of text.split(/\r?\n/)) {
     if (raw.startsWith("diff --git ")) {
       cur = null;
+      header = true;
       continue;
     }
-    if (raw.startsWith("+++ ")) {
-      const p = raw.slice(4).replace(/^b\//, "");
+    if (header && raw.startsWith("+++ ")) {
+      const p = raw.slice(4).replace(/\t$/, "").replace(/^b\//, "");
       if (p === "/dev/null") {
         cur = null;
         continue;
@@ -932,9 +962,10 @@ function parseDiff(text) {
       files.set(p, cur);
       continue;
     }
-    if (raw.startsWith("--- ")) continue;
+    if (header && raw.startsWith("--- ")) continue;
     const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(raw);
     if (hunk) {
+      header = false;
       newLine = Number(hunk[1]);
       continue;
     }
@@ -1006,39 +1037,72 @@ function allowed(finding, allow) {
     return !glob || matcher([glob])(finding.file);
   });
 }
-function guard(root, g = {}, base = "HEAD") {
-  if (g.enabled === false) return [];
-  const isTest = matcher(g.tests ?? DEFAULT_TEST_GLOBS);
-  let diff = git2(root, ["-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff", "-U0", base], true);
+var CODE = /\.([cm]?[jt]sx?|vue|svelte|py|go|rs|rb|php|java|kts?|cs|swift)$/i;
+var CODE_OR_CONFIG = /\.([cm]?[jt]sx?|vue|svelte|py|go|rs|rb|php|java|kts?|cs|swift|json|ya?ml|toml)$/i;
+function hiddenText(root, diff) {
+  return [...diff.matchAll(/^Binary files .* and b\/(.+) differ\r?$/gm)].map((m) => m[1]).filter((f) => {
+    if (CODE_OR_CONFIG.test(f)) return true;
+    try {
+      return !readFileSync2(path2.join(root, f)).subarray(0, 8e3).includes(0);
+    } catch {
+      return false;
+    }
+  });
+}
+function leavesTests(globs) {
+  const isTest = matcher(globs);
+  const named = matcher(globs.filter((g) => g.startsWith("!") || !g.endsWith("/**")));
+  return (from, to) => isTest(from) && !(isTest(to) && (!named(from) || named(to)) && (!CODE.test(from) || CODE.test(to)));
+}
+function deletedTests(root, base, globLists) {
+  const leaves = globLists.map(leavesTests);
+  const out = [];
+  const parts = git2(root, ["diff", "--name-status", "-M", "-z", "--diff-filter=DR", base], true).split("\0");
+  for (let i = 0; i + 1 < parts.length; ) {
+    const renamed = parts[i].startsWith("R");
+    const [from, to] = [parts[i + 1], renamed ? parts[i + 2] : null];
+    i += renamed ? 3 : 2;
+    if (to === null || leaves.some((f) => f(from, to))) out.push(from);
+  }
+  return out;
+}
+function guard(root, settings, base = "HEAD") {
+  if (settings.every((g) => g.enabled === false)) return [];
+  const globLists = settings.map((g) => g.tests ?? DEFAULT_TEST_GLOBS);
+  const tests = globLists.map((globs) => matcher(globs));
+  const isTest = (p) => tests.some((t) => t(p));
+  const diffArgs = ["-c", "core.quotepath=off", "--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U0"];
+  let diff = git2(root, [...diffArgs, base], true);
+  const hidden = hiddenText(root, diff);
+  for (let i = 0; i < hidden.length; i += 50) diff += git2(root, [...diffArgs, "--text", base, "--", ...hidden.slice(i, i + 50)], true);
   const untracked = git2(root, ["ls-files", "--others", "--exclude-standard"], true).split(/\r?\n/).filter(Boolean);
-  for (const f of untracked) diff += git2(root, ["diff", "--no-color", "--no-index", "-U0", "--", "/dev/null", f], true);
-  const deleted = git2(root, ["-c", "core.quotepath=off", "diff", "--name-only", "--diff-filter=D", base], true).split(/\r?\n/).filter(Boolean);
-  return analyze(parseDiff(diff), deleted, isTest).filter((f) => !allowed(f, g.allow ?? []));
+  for (const f of untracked) {
+    const one = git2(root, [...diffArgs, "--no-index", "--", "/dev/null", f], true);
+    diff += hiddenText(root, one).length ? git2(root, [...diffArgs, "--no-index", "--text", "--", "/dev/null", f], true) : one;
+  }
+  return analyze(parseDiff(diff), deletedTests(root, base, globLists), isTest).filter((f) => !settings.every((g) => allowed(f, g.allow ?? [])));
 }
 var formatFinding = (f) => `TAMPER ${f.id}: ${f.file}${f.line ? `:${f.line}` : ""}  ${f.detail}`;
-function guardCommand(root, args, readGuard) {
+function guardCommand(root, args) {
   const bi = args.indexOf("--base");
   const ref = bi >= 0 ? args[bi + 1] : null;
   if (bi >= 0 && !ref) {
     console.error("--base needs a branch or commit");
     process.exit(2);
   }
-  let base = "HEAD";
-  if (ref) {
-    try {
-      base = git2(root, ["merge-base", ref, "HEAD"]).trim();
-    } catch {
-      console.error(`Unknown base: ${ref}`);
-      process.exit(2);
-    }
+  const found = ref ? namedBase(root, ref) : findBase(root);
+  if (!found) {
+    console.error(`Unknown base: ${ref}`);
+    process.exit(2);
   }
-  const findings = guard(root, readGuard(), base);
+  const { commit: base, label } = found;
+  const findings = guard(root, guardSettings(root, base), base);
   if (args.includes("--json")) {
-    console.log(JSON.stringify({ base: ref ?? "HEAD", findings: findings.map(({ id, file, line, detail }) => ({ id, file, line, detail })) }, null, 2));
+    console.log(JSON.stringify({ base: label, findings: findings.map(({ id, file, line, detail }) => ({ id, file, line, detail })) }, null, 2));
   } else if (!findings.length) {
-    console.log(`GUARD vs ${ref ?? "HEAD"}: no test or check tampering found.`);
+    console.log(`GUARD vs ${label}: no test or check tampering found.`);
   } else {
-    console.log(`GUARD vs ${ref ?? "HEAD"}: ${findings.length} finding(s). Each may be fine; check that it doesn't just hide a problem.`);
+    console.log(`GUARD vs ${label}: ${findings.length} finding(s). Each may be fine; check that it doesn't just hide a problem.`);
     for (const f of findings) console.log(`  ${formatFinding(f)}`);
     console.log('Allow an intended one in the config (quietloop.yml or .claude/gates.json): guard: { allow: ["<id>:<path glob>"] }');
   }
@@ -1062,6 +1126,7 @@ export {
   formatFailures,
   stateDir,
   loadState,
+  hasState,
   saveState,
   toolchainVersion,
   isManifestFor,

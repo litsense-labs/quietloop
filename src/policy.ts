@@ -66,13 +66,17 @@ export function readPin(root: string): Pin | null {
 
 export interface PinStatus { fingerprint: string; expected: string | null; source: "env" | "local" | null; state: "none" | "match" | "mismatch" }
 
+/** Every pin there is (a person's local one, the one from the environment) has to match: neither overrides the other. */
 export function pinStatus(root: string, p: Project, env: NodeJS.ProcessEnv = process.env): PinStatus {
   const fingerprint = policyFingerprint(p);
+  const pins: Array<{ source: "local" | "env"; expected: string }> = [];
+  const local = readPin(root);
+  if (local) pins.push({ source: "local", expected: local.fingerprint });
   const fromEnv = env.QUIETLOOP_POLICY_SHA256?.trim();
-  if (fromEnv) return { fingerprint, expected: fromEnv, source: "env", state: fromEnv === fingerprint ? "match" : "mismatch" };
-  const pin = readPin(root);
-  if (!pin) return { fingerprint, expected: null, source: null, state: "none" };
-  return { fingerprint, expected: pin.fingerprint, source: "local", state: pin.fingerprint === fingerprint ? "match" : "mismatch" };
+  if (fromEnv) pins.push({ source: "env", expected: fromEnv });
+  if (!pins.length) return { fingerprint, expected: null, source: null, state: "none" };
+  const wrong = pins.find((pin) => pin.expected !== fingerprint);
+  return { fingerprint, ...(wrong ?? pins[0]), state: wrong ? "mismatch" : "match" };
 }
 
 /** Why pinning is refused here, or null when a person at a terminal may pin. */

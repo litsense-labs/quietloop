@@ -1,16 +1,16 @@
-// quietloop 0.11.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.11.1: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
   adapterProblems,
   external_exports,
   getAdapter
-} from "./chunk-2RI2X7FG.js";
+} from "./chunk-YZDPU7NN.js";
 import {
   __commonJS,
   __require,
   __toESM
-} from "./chunk-ZFSYF5GC.js";
+} from "./chunk-LXU4AH3T.js";
 
 // node_modules/yaml/dist/nodes/identity.js
 var require_identity = __commonJS({
@@ -7343,6 +7343,7 @@ var require_dist = __commonJS({
 });
 
 // src/config.ts
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -7647,21 +7648,34 @@ function rawGuardConfig(root) {
   } catch {
     const file = configFile(root);
     if (!file) return {};
-    let raw;
     try {
-      const bytes = readFileSync(path.join(root, file));
-      if (bytes.length > MAX_CONFIG_BYTES) return {};
-      const text = bytes.toString("utf8");
-      raw = file === LEGACY_FILE ? JSON.parse(text) : (0, import_yaml.parseDocument)(text, { uniqueKeys: true }).toJS({ maxAliasCount: 50 });
+      return guardSections(file, readFileSync(path.join(root, file)));
     } catch {
       return {};
     }
-    if (!raw || typeof raw !== "object") return {};
-    const r = raw;
-    const g = GuardSchema.safeParse(r.guard);
-    const h = HookSchema.safeParse(r.hook);
-    return { ...g.success && g.data ? { guard: g.data } : {}, ...h.success && h.data ? { hook: h.data } : {} };
   }
+}
+function guardSections(file, bytes) {
+  if (bytes.length > MAX_CONFIG_BYTES) return {};
+  let raw;
+  try {
+    const text = bytes.toString("utf8");
+    raw = file === LEGACY_FILE ? JSON.parse(text) : (0, import_yaml.parseDocument)(text, { uniqueKeys: true }).toJS({ maxAliasCount: 50 });
+  } catch {
+    return {};
+  }
+  if (!raw || typeof raw !== "object") return {};
+  const r = raw;
+  const g = GuardSchema.safeParse(r.guard);
+  const h = HookSchema.safeParse(r.hook);
+  return { ...g.success && g.data ? { guard: g.data } : {}, ...h.success && h.data ? { hook: h.data } : {} };
+}
+function guardConfigAt(root, commit) {
+  for (const file of [...YAML_FILES, LEGACY_FILE]) {
+    const r = spawnSync("git", ["show", `${commit}:./${file}`], { cwd: root, maxBuffer: 64 * 1024 * 1024 });
+    if (r.status === 0) return guardSections(file, r.stdout);
+  }
+  return null;
 }
 function canonical(v) {
   if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
@@ -7685,6 +7699,7 @@ export {
   configExists,
   loadProject,
   rawGuardConfig,
+  guardConfigAt,
   canonical,
   sha256
 };

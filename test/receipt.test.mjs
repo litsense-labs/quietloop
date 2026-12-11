@@ -67,7 +67,7 @@ test("tamper findings are in the receipt and change the verdict", () => {
     const r = json(dir);
     assert.equal(r.verdict, "verified-with-findings");
     assert.equal(r.tamper[0].id, "test-skipped");
-    assert.match(cli(dir, "receipt").stdout, /Tamper guard vs HEAD: 1 finding/);
+    assert.match(cli(dir, "receipt").stdout, /Tamper guard vs HEAD \(uncommitted changes only\): 1 finding/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

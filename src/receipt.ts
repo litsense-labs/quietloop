@@ -14,6 +14,7 @@ import { readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { snapshot, loadState, saveState, jobKey } from "./gate.js";
 import { guard } from "./guard.js";
+import { findBase, guardSettings, namedBase } from "./guard-base.js";
 import { loadProject, sha256 } from "./config.js";
 import { pinStatus, workflowFingerprint } from "./policy.js";
 import { readJUnit } from "./adapters/junit.js";
@@ -137,9 +138,10 @@ export function buildReceipt(root: string, { base: ref, workflow }: { base?: str
     }
     return { ...base, result: "not-run", evidence: null };
   });
-  let base = "HEAD";
-  if (ref) base = git(root, ["merge-base", ref, "HEAD"]) || "HEAD";
-  const tamper = guard(root, project.guard, base).map(({ id, file, line, detail }) => ({ id, file, line, detail }));
+  const found = ref ? namedBase(root, ref) : findBase(root);
+  if (!found) throw new Error(`Unknown base: ${ref}`); // must not pass for a clean comparison
+  const { commit: base, label } = found;
+  const tamper = guard(root, guardSettings(root, base), base).map(({ id, file, line, detail }) => ({ id, file, line, detail }));
   const pin = pinStatus(root, project);
   const reviewed = Boolean(state.reviewed && state.reviewed.startsWith(snap.tree));
   const head = git(root, ["rev-parse", "HEAD"]);
@@ -159,7 +161,7 @@ export function buildReceipt(root: string, { base: ref, workflow }: { base?: str
     tool: `quietloop ${VERSION}`,
     createdAt: new Date().toISOString(),
     note: NOTE,
-    code: { tree: snap.tree, commit: head || null, uncommitted: dirty, base: ref ?? "HEAD" },
+    code: { tree: snap.tree, commit: head || null, uncommitted: dirty, base: label },
     config: { file: project.file, sha256: project.sha256 },
     policy: { fingerprint: pin.fingerprint, pin: pin.state, expected: pin.expected },
     workflow: { name: wf.name, fingerprint: workflowFingerprint(project, wf.name === "all" ? wf.jobs : [wf.name]) },

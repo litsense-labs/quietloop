@@ -1,5 +1,5 @@
 // Tamper guard: finds changes that make checks pass without fixing anything.
-// Scans the diff against a base (HEAD by default, untracked files included) for:
+// Scans the diff against a base (see guard-base.ts; untracked files included) for:
 //   test-deleted       a test file was deleted
 //   assert-removed     a test file lost assertions
 //   test-skipped       a test was skipped or focused (.skip, .only, xit, @pytest.mark.skip, ...)
@@ -12,7 +12,10 @@
 // Findings are evidence for a person to judge, not proof of bad intent: a test can be deleted for good reason.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { matcher } from "./gate.js";
+import { findBase, guardSettings, namedBase } from "./guard-base.js";
 import type { GuardConfig, TamperFinding } from "./types.js";
 
 interface Line { text: string; line?: number }
@@ -93,18 +96,19 @@ export function parseDiff(text: string): Map<string, FileDiff> {
   const files = new Map<string, FileDiff>();
   let cur: FileDiff | null = null;
   let newLine = 0;
+  let header = true; // after the first @@, a line that looks like a header is content
   for (const raw of text.split(/\r?\n/)) {
-    if (raw.startsWith("diff --git ")) { cur = null; continue; }
-    if (raw.startsWith("+++ ")) {
-      const p = raw.slice(4).replace(/^b\//, "");
+    if (raw.startsWith("diff --git ")) { cur = null; header = true; continue; }
+    if (header && raw.startsWith("+++ ")) {
+      const p = raw.slice(4).replace(/\t$/, "").replace(/^b\//, ""); // git ends a name that has a space with a tab
       if (p === "/dev/null") { cur = null; continue; }
       cur = files.get(p) ?? { added: [], removed: [] };
       files.set(p, cur);
       continue;
     }
-    if (raw.startsWith("--- ")) continue;
+    if (header && raw.startsWith("--- ")) continue;
     const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(raw);
-    if (hunk) { newLine = Number(hunk[1]); continue; }
+    if (hunk) { header = false; newLine = Number(hunk[1]); continue; }
     if (!cur) continue;
     if (raw.startsWith("+")) cur.added.push({ text: raw.slice(1), line: newLine++ });
     else if (raw.startsWith("-")) cur.removed.push({ text: raw.slice(1) });
@@ -184,35 +188,80 @@ function allowed(finding: TamperFinding, allow: string[]): boolean {
   });
 }
 
-/** Findings for the working tree vs `base` (a commit-ish), after the repo's `guard.allow` list. */
-export function guard(root: string, g: GuardConfig = {}, base = "HEAD"): TamperFinding[] {
-  if (g.enabled === false) return [];
-  const isTest = matcher(g.tests ?? DEFAULT_TEST_GLOBS);
-  let diff = git(root, ["-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff", "-U0", base], true);
+const CODE = /\.([cm]?[jt]sx?|vue|svelte|py|go|rs|rb|php|java|kts?|cs|swift)$/i;
+const CODE_OR_CONFIG = /\.([cm]?[jt]sx?|vue|svelte|py|go|rs|rb|php|java|kts?|cs|swift|json|ya?ml|toml)$/i;
+
+/** Files the diff calls binary that aren't: .gitattributes says so, or a zero byte was put in code. Images stay out. */
+function hiddenText(root: string, diff: string): string[] {
+  return [...diff.matchAll(/^Binary files .* and b\/(.+) differ\r?$/gm)].map((m) => m[1]).filter((f) => {
+    if (CODE_OR_CONFIG.test(f)) return true;
+    try { return !readFileSync(path.join(root, f)).subarray(0, 8000).includes(0); } catch { return false; }
+  });
+}
+
+/**
+ * Whether a rename takes a file out of the tests that `globs` describe. Everything in test/ matches a folder glob,
+ * so there a file that is no longer code, or lost a test's name (b.test.js -> b-old.js), counts too.
+ */
+function leavesTests(globs: string[]): (from: string, to: string) => boolean {
+  const isTest = matcher(globs);
+  const named = matcher(globs.filter((g) => g.startsWith("!") || !g.endsWith("/**")));
+  return (from, to) => isTest(from) && !(isTest(to) && (!named(from) || named(to)) && (!CODE.test(from) || CODE.test(to)));
+}
+
+/** Test files deleted since `base`, or renamed to something that isn't a test, by any of the lists of test globs. */
+function deletedTests(root: string, base: string, globLists: string[][]): string[] {
+  const leaves = globLists.map(leavesTests);
+  const out: string[] = [];
+  const parts = git(root, ["diff", "--name-status", "-M", "-z", "--diff-filter=DR", base], true).split("\0");
+  for (let i = 0; i + 1 < parts.length;) {
+    const renamed = parts[i].startsWith("R");
+    const [from, to] = [parts[i + 1], renamed ? parts[i + 2] : null];
+    i += renamed ? 3 : 2;
+    if (to === null || leaves.some((f) => f(from, to))) out.push(from); // analyze() keeps the tests
+  }
+  return out;
+}
+
+/**
+ * Findings for the working tree vs `base` (a commit-ish). The strictest of `settings` applies: the guard is off only
+ * if all of them turn it off, a file is a test if any says so, and a finding is dropped only if all allow it.
+ */
+export function guard(root: string, settings: GuardConfig[], base = "HEAD"): TamperFinding[] {
+  if (settings.every((g) => g.enabled === false)) return [];
+  const globLists = settings.map((g) => g.tests ?? DEFAULT_TEST_GLOBS);
+  const tests = globLists.map((globs) => matcher(globs));
+  const isTest = (p: string): boolean => tests.some((t) => t(p));
+  // Fixed prefixes: a person's diff.noprefix or diff.mnemonicPrefix would change the paths read from the diff.
+  const diffArgs = ["-c", "core.quotepath=off", "--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U0"];
+  let diff = git(root, [...diffArgs, base], true);
+  const hidden = hiddenText(root, diff);
+  for (let i = 0; i < hidden.length; i += 50) diff += git(root, [...diffArgs, "--text", base, "--", ...hidden.slice(i, i + 50)], true);
   const untracked = git(root, ["ls-files", "--others", "--exclude-standard"], true).split(/\r?\n/).filter(Boolean);
-  for (const f of untracked) diff += git(root, ["diff", "--no-color", "--no-index", "-U0", "--", "/dev/null", f], true);
-  const deleted = git(root, ["-c", "core.quotepath=off", "diff", "--name-only", "--diff-filter=D", base], true).split(/\r?\n/).filter(Boolean);
-  return analyze(parseDiff(diff), deleted, isTest).filter((f) => !allowed(f, g.allow ?? []));
+  for (const f of untracked) {
+    const one = git(root, [...diffArgs, "--no-index", "--", "/dev/null", f], true);
+    diff += hiddenText(root, one).length ? git(root, [...diffArgs, "--no-index", "--text", "--", "/dev/null", f], true) : one;
+  }
+  return analyze(parseDiff(diff), deletedTests(root, base, globLists), isTest).filter((f) => !settings.every((g) => allowed(f, g.allow ?? [])));
 }
 
 export const formatFinding = (f: TamperFinding): string => `TAMPER ${f.id}: ${f.file}${f.line ? `:${f.line}` : ""}  ${f.detail}`;
 
-/** `quietloop guard [--base <ref>] [--json]`: exit 1 when there are findings (usable in CI and pre-commit). */
-export function guardCommand(root: string, args: string[], readGuard: () => GuardConfig): void {
+/** `quietloop guard [--base <ref>] [--json]`: the work so far, or since `ref`; exit 1 when there are findings (usable in CI and pre-commit). */
+export function guardCommand(root: string, args: string[]): void {
   const bi = args.indexOf("--base");
   const ref = bi >= 0 ? args[bi + 1] : null;
   if (bi >= 0 && !ref) { console.error("--base needs a branch or commit"); process.exit(2); }
-  let base = "HEAD";
-  if (ref) {
-    try { base = git(root, ["merge-base", ref, "HEAD"]).trim(); } catch { console.error(`Unknown base: ${ref}`); process.exit(2); }
-  }
-  const findings = guard(root, readGuard(), base);
+  const found = ref ? namedBase(root, ref) : findBase(root);
+  if (!found) { console.error(`Unknown base: ${ref}`); process.exit(2); }
+  const { commit: base, label } = found;
+  const findings = guard(root, guardSettings(root, base), base);
   if (args.includes("--json")) {
-    console.log(JSON.stringify({ base: ref ?? "HEAD", findings: findings.map(({ id, file, line, detail }) => ({ id, file, line, detail })) }, null, 2));
+    console.log(JSON.stringify({ base: label, findings: findings.map(({ id, file, line, detail }) => ({ id, file, line, detail })) }, null, 2));
   } else if (!findings.length) {
-    console.log(`GUARD vs ${ref ?? "HEAD"}: no test or check tampering found.`);
+    console.log(`GUARD vs ${label}: no test or check tampering found.`);
   } else {
-    console.log(`GUARD vs ${ref ?? "HEAD"}: ${findings.length} finding(s). Each may be fine; check that it doesn't just hide a problem.`);
+    console.log(`GUARD vs ${label}: ${findings.length} finding(s). Each may be fine; check that it doesn't just hide a problem.`);
     for (const f of findings) console.log(`  ${formatFinding(f)}`);
     console.log('Allow an intended one in the config (quietloop.yml or .claude/gates.json): guard: { allow: ["<id>:<path glob>"] }');
   }

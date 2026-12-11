@@ -107,6 +107,24 @@ test("review-scope flags risky files, review-done caches it", () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("review-scope leaves prose and lockfiles out of review.diff, keeps them in the file list", () => {
+  const dir = makeRepo({ ok: "node -e 0" }, { reviewTriggers: ["src/**"] });
+  try {
+    mkdirSync(path.join(dir, "src"), { recursive: true });
+    mkdirSync(path.join(dir, "docs"), { recursive: true });
+    writeFileSync(path.join(dir, "src/x.ts"), "export const REAL_CHANGE = 1;\n");
+    writeFileSync(path.join(dir, "docs/notes.md"), "PROSE_ONLY\n");
+    writeFileSync(path.join(dir, "package-lock.json"), '{"LOCK_ONLY":1}\n');
+    const r = run(dir, "review-scope");
+    assert.match(r.stdout, /~ docs\/notes\.md/);
+    assert.match(r.stdout, /~ package-lock\.json/);
+    assert.match(r.stdout, /2 prose\/lockfile\/generated file\(s\) left out/);
+    const diff = readFileSync(path.join(dir, ".claude/state/review.diff"), "utf8");
+    assert.match(diff, /REAL_CHANGE/);
+    assert.doesNotMatch(diff, /PROSE_ONLY|LOCK_ONLY/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("snapshot sees a same-size edit made in the same second as the last index write (racy git)", async () => {
   const { snapshot } = await import("../dist/gate.js");
   const { statSync, utimesSync } = await import("node:fs");
@@ -127,4 +145,19 @@ test("snapshot sees a same-size edit made in the same second as the last index w
       prev = tree;
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("validate hints when only some jobs ignore docs and markdown, and stays quiet when they agree", () => {
+  const noDocs = ["**", "!**/*.md", "!docs/**"];
+  const bad = makeRepo({ lint: { cmd: "node -e 0", inputs: noDocs }, test: { cmd: "node -e 0" } });
+  const good = makeRepo({ lint: { cmd: "node -e 0", inputs: noDocs }, test: { cmd: "node -e 0", inputs: noDocs } });
+  const prose = makeRepo({ lint: { cmd: "node -e 0", inputs: noDocs }, mdlint: { cmd: "markdownlint ." } });
+  try {
+    const r = run(bad, "validate");
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /HINT: inputs differ: lint ignore docs and markdown, but test still re-runs/);
+    assert.deepEqual(JSON.parse(run(bad, "validate", "--json").stdout).hints.length, 1);
+    assert.doesNotMatch(run(good, "validate").stdout, /HINT/);
+    assert.doesNotMatch(run(prose, "validate").stdout, /HINT/);
+  } finally { for (const d of [bad, good, prose]) rmSync(d, { recursive: true, force: true }); }
 });

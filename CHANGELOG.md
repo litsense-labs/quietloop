@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.11.1
+
+**Security: an agent could get around the tamper guard.** Please upgrade.
+
+- **A change can't loosen the guard that checks it.** Guard settings are now read from the code the change started from as well, and the stricter ones apply. Before, turning the guard off or adding an `allow` entry in the same change hid the findings from runs, receipts and `quietloop ci`. A pinned policy still approves the settings it was pinned with.
+- **Committing a change doesn't hide it.** `guard`, `receipt` and check runs compare with the branch the work started from instead of the last commit, and the Claude Code auto-check compares with where the turn started. The output names what it compared with.
+- **`QUIETLOOP_POLICY_SHA256` can't override a local pin.** Where there are both, both must match.
+- **The auto-check can't be silenced during the turn** by `hook: { enabled: false }` or by deleting the config.
+- **More hiding places closed:** tests marked as binary in `.gitattributes`, tests renamed so they no longer run, test files with a space in their name, and the git settings `diff.noprefix` and `diff.mnemonicPrefix`.
+- **`receipt --base` refuses an unknown branch or commit** (exit 2). Before, a typo compared with the last commit and could say `VERIFIED`.
+
+What you may notice:
+
+- Receipts on branches say `VERIFIED, WITH FINDINGS TO REVIEW` more often, because committed test changes now show.
+- With `block: true` and no pin, removing a test on purpose needs its `allow` entry merged first.
+- After pulling someone else's test deletion during a turn, the auto-check may stop once and ask for an explanation.
+
+Also in this version:
+
+- **Smaller `review.diff`.** `review-scope` now writes the diff with one line of context (`-U1`) and leaves out prose and generated files (`*.md`, `docs/**`, lockfiles, snapshots, minified files, source maps). They still appear in the file list, marked `~`, so nothing is hidden. On one real repo the diff went from 39 KB to 25 KB.
+- **`validate` hints at inconsistent `inputs`.** When some jobs ignore docs and markdown and others still hash them, `validate` prints a `HINT:` line (and `hints` in `--json`) naming the jobs that re-run on a docs-only edit. It never changes the exit code. Jobs that read prose (markdownlint, vale, prettier, spell checkers) are not flagged.
+
 ## 0.11.0
 
 Fixes found by running 0.10.0 against real project shapes, plus one small view for the savings. See `docs/validation-0.11.md`.

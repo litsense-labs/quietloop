@@ -12,6 +12,7 @@ import { stateDir } from "./gate.js";
 import { findRun, listRuns, type RunRecord } from "./journal.js";
 import { pinRefusal, pinStatus, pinsPath, policyFingerprint, readPin, removePin, workflowFingerprint, writePin } from "./policy.js";
 import { ADAPTERS, findPackage } from "./adapters/registry.js";
+import { configHints } from "./lint.js";
 import type { Job, Project } from "./types.js";
 
 const fail = (msg: string, code = 2): never => { console.error(msg); process.exit(code); };
@@ -78,10 +79,12 @@ export function validateCommand(root: string, args: string[]): void {
     process.exit(e instanceof ConfigError ? 1 : 2);
   }
   const pin = pinStatus(root, p);
+  const hints = configHints(p);
   if (json) {
-    console.log(JSON.stringify({ valid: true, config: p.file, sha256: p.sha256, jobs: Object.keys(p.jobs).length, workflows: Object.keys(p.workflows), policy: { fingerprint: pin.fingerprint, pin: pin.state, source: pin.source, expected: pin.expected } }, null, 2));
+    console.log(JSON.stringify({ valid: true, hints, config: p.file, sha256: p.sha256, jobs: Object.keys(p.jobs).length, workflows: Object.keys(p.workflows), policy: { fingerprint: pin.fingerprint, pin: pin.state, source: pin.source, expected: pin.expected } }, null, 2));
   } else {
     console.log(`VALID: ${p.file} · ${Object.keys(p.jobs).length} jobs · workflows: ${Object.keys(p.workflows).join(", ") || "(none)"}`);
+    for (const h of hints) console.log(`HINT: ${h}`);
     console.log(`Policy fingerprint: ${pin.fingerprint}`);
     console.log(pin.state === "none" ? "Pin: none (quietloop policy pin, run by a person, makes any later change to the checks block until re-approved)"
       : pin.state === "match" ? `Pin: matches (${pin.source === "env" ? "QUIETLOOP_POLICY_SHA256" : "local pin"})`

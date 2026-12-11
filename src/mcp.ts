@@ -25,7 +25,7 @@ const RECEIPT_PATH = /^(?!-)(?!.*(^|[\\/])\.\.([\\/]|$))[A-Za-z0-9_][A-Za-z0-9_ 
 type Json = Record<string, unknown>;
 interface Tool { name: string; description: string; inputSchema: { type: "object"; properties: Record<string, Json>; required?: string[]; additionalProperties: false } }
 
-const base = { type: "string", description: "Ref to compare with (default HEAD)." };
+const base = { type: "string", description: "Ref to compare with (default: the main branch)." };
 const runId = { type: "string", description: '"last" (default) or a run id.' };
 const changed = { type: "boolean", description: "Only what changed files touch." };
 const detail = { type: "string", enum: [...DETAILS], description: "Reply size; default standard." };
@@ -111,7 +111,7 @@ export const TOOLS: Tool[] = [
   {
     name: "review_scope",
     description: "Write .claude/state/review.diff; say if review is needed.",
-    inputSchema: { type: "object", properties: { base }, additionalProperties: false },
+    inputSchema: { type: "object", properties: { base: { ...base, description: "Ref to compare with (default HEAD)." } }, additionalProperties: false },
   },
 ];
 

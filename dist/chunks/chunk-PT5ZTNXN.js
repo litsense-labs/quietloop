@@ -1,25 +1,31 @@
-// quietloop 0.11.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.11.1: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
   check,
   formatFinding,
   guard,
+  hasState,
   loadState,
   repoRoot,
   saveState,
   snapshot
-} from "./chunk-2CZ5VVC6.js";
+} from "./chunk-4VIHGMUT.js";
+import {
+  guardSettings
+} from "./chunk-SO7PLK6F.js";
 import {
   binPath
-} from "./chunk-XBCIWLNK.js";
+} from "./chunk-CZTQ3RNX.js";
 import {
   configExists,
+  guardConfigAt,
   loadProject,
   rawGuardConfig
-} from "./chunk-4AINSUAK.js";
+} from "./chunk-ACR3BGUZ.js";
 
 // src/hook.ts
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -32,17 +38,18 @@ function readStdin() {
     return {};
   }
 }
-function readConfig(root) {
-  const c = rawGuardConfig(root);
-  return { guard: c.guard ?? {}, hook: c.hook ?? {} };
+function commitOf(root, ref) {
+  const r = spawnSync("git", ["rev-parse", "-q", "--verify", `${ref}^{commit}`], { cwd: root, encoding: "utf8" });
+  return r.status === 0 ? r.stdout.trim() : null;
 }
-function guardKeys(root) {
+var startOf = (root, s) => s.turnHead && commitOf(root, s.turnHead) || "HEAD";
+var findings = (root, start) => {
   try {
-    return guard(root, readConfig(root).guard).map((f) => f.key ?? "");
+    return guard(root, guardSettings(root, start), start);
   } catch {
     return [];
   }
-}
+};
 function rootFor(cwd) {
   try {
     return repoRoot(cwd || process.cwd());
@@ -58,31 +65,45 @@ function session(state, id) {
 }
 function turnStart(input = readStdin()) {
   const root = rootFor(input.cwd);
-  if (!root || !configExists(root)) return;
+  if (!root) return;
+  const here = configExists(root);
+  if (!here && !hasState(root)) return;
   const state = loadState(root);
   const s = session(state, input.session_id);
+  if (!here) {
+    delete s.turnHead;
+    saveState(root, state);
+    return;
+  }
   s.turnTree = snapshot(root).tree;
-  s.guardKeys = guardKeys(root);
+  s.turnHead = commitOf(root, "HEAD") ?? void 0;
+  s.guardKeys = findings(root, startOf(root, s)).map((f) => f.key ?? "");
   s.rounds = 0;
   s.at = (/* @__PURE__ */ new Date()).toISOString();
   saveState(root, state);
 }
 async function stop(input = readStdin()) {
   const root = rootFor(input.cwd);
-  if (!root || !configExists(root)) return null;
-  const config = readConfig(root);
-  if (config.hook.enabled === false) return null;
+  if (!root) return null;
+  const gone = !configExists(root);
+  if (gone && !hasState(root)) return null;
   let state = loadState(root);
   let s = session(state, input.session_id);
+  if (gone && !s.turnHead) return null;
+  const start = startOf(root, s);
+  const before = guardConfigAt(root, start);
+  const hook = rawGuardConfig(root).hook ?? {};
+  if (gone && !before) return null;
+  if (hook.enabled === false && (!before || before.hook?.enabled === false)) return null;
   const tree = snapshot(root).tree;
   if (s.turnTree && s.turnTree === tree) return null;
   const lines = [];
-  const targets = config.hook.profile ? [config.hook.profile] : ["quick"];
-  const changed = config.hook.changed ?? true;
+  const targets = hook.profile ? [hook.profile] : ["quick"];
+  const changed = hook.changed ?? true;
   let ok;
   try {
     loadProject(root);
-    ({ ok } = await check(root, { targets, changed, force: false, json: false, maxLines: 40 }, (l) => lines.push(l)));
+    ({ ok } = await check(root, { targets, changed, force: false, json: false, maxLines: 40, guardBase: start }, (l) => lines.push(l)));
   } catch (e) {
     ok = false;
     lines.push(`quietloop could not run the checks: ${e.message}`);
@@ -90,27 +111,23 @@ async function stop(input = readStdin()) {
   state = loadState(root);
   s = session(state, input.session_id);
   s.at = (/* @__PURE__ */ new Date()).toISOString();
-  let fresh = [];
-  try {
-    const seen = /* @__PURE__ */ new Set([...s.guardKeys ?? [], ...s.guardAcked ?? []]);
-    fresh = guard(root, config.guard).filter((f) => !seen.has(f.key ?? ""));
-  } catch {
-    fresh = [];
-  }
+  const seen = /* @__PURE__ */ new Set([...s.guardKeys ?? [], ...s.guardAcked ?? []]);
+  const fresh = findings(root, start).filter((f) => !seen.has(f.key ?? ""));
   if (fresh.length) {
     s.guardAcked = [...s.guardAcked ?? [], ...fresh.map((f) => f.key ?? "")].slice(-500);
     saveState(root, state);
     const list = fresh.slice(0, 15).map(formatFinding).join("\n");
-    const checks = ok ? "Checks are green, but" : "Checks are also red, and";
+    const checks = gone ? "The check config was removed, and" : ok ? "Checks are green, but" : "Checks are also red, and";
     const reason = [
       `quietloop tamper guard: ${checks} this turn changed tests or check settings in ways that can make checks pass without fixing anything:`,
       list,
       "",
       "If a change only hides a problem, undo it and fix the real cause. If it is intended (for example a test for removed code), keep it and tell the user plainly in your final message what you changed and why. These findings will not block again.",
-      ...ok ? [] : ["", ...lines]
+      ...ok || gone ? [] : ["", ...lines]
     ].join("\n");
     return { decision: "block", reason };
   }
+  if (gone) return null;
   if (ok) {
     s.rounds = 0;
     s.turnTree = tree;

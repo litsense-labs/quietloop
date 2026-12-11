@@ -14,6 +14,7 @@ import path from "node:path";
 import { record, maybeWeeklyReport } from "./stats.js";
 import { track, flushInBackground } from "./telemetry.js";
 import { guard, formatFinding } from "./guard.js";
+import { blocks, findBase, guardSettings, namedBase } from "./guard-base.js";
 import { loadProject } from "./config.js";
 import { adapterOptions, getAdapter } from "./adapters/registry.js";
 import type { Adapter, AdapterContext, Failure, Parsed } from "./adapters/types.js";
@@ -227,6 +228,9 @@ export function loadState(root: string): State {
   } catch { return { passed: {}, failed: {}, last: {}, reviewed: null }; }
 }
 
+/** Whether quietloop has run here before. Unlike loadState, creates nothing. */
+export const hasState = (root: string): boolean => existsSync(path.join(root, ".claude", "state", "gates.json"));
+
 export function saveState(root: string, state: State): void {
   writeFileSync(path.join(stateDir(root), "gates.json"), JSON.stringify(state, null, 2));
 }
@@ -395,7 +399,7 @@ export function quoteFileFor(f: string, platform: NodeJS.Platform = process.plat
   return `'${f.replace(/'/g, "'\\''")}'`;
 }
 
-export interface CheckOptions { force: boolean; changed: boolean; json: boolean; maxLines: number; targets: string[]; signal?: AbortSignal }
+export interface CheckOptions { force: boolean; changed: boolean; json: boolean; maxLines: number; targets: string[]; signal?: AbortSignal; /** What the tamper guard compares with; default findBase(). */ guardBase?: string }
 
 export function parseArgs(args: string[]): CheckOptions {
   const opts: CheckOptions = { force: false, changed: false, json: false, maxLines: DEFAULT_MAX_LINES, targets: [] };
@@ -732,15 +736,31 @@ async function runChecks(
   const ran = new Set(results.map((r) => r.name));
   const notRun = names.filter((n) => !ran.has(n));
   if (notRun.length) say(`(not run: ${notRun.join(", ")})`);
-  // Tamper guard: changes since HEAD that make checks pass without fixing anything. Warnings unless guard.block.
+  // Tamper guard: changes that make checks pass without fixing anything. Warnings unless guard.block.
+  // Uncommitted ones are listed; ones already committed on this branch are only counted, unless they fail the run.
   let tamper: TamperFinding[] = [];
-  try { tamper = guard(root, project.guard); } catch { tamper = []; }
+  let committed: TamperFinding[] = [];
+  const since = (opts.guardBase && namedBase(root, opts.guardBase)) || findBase(root);
+  const settings = guardSettings(root, since.commit);
+  try {
+    tamper = guard(root, settings);
+    const listed = new Set(tamper.map((f) => `${f.id}|${f.file}`));
+    if (since.ref !== "HEAD") committed = guard(root, settings, since.commit).filter((f) => !listed.has(`${f.id}|${f.file}`));
+  } catch { /* the guard never fails a run by itself */ }
+  const list = (found: TamperFinding[]): void => {
+    for (const f of found.slice(0, 10)) say(`  ${formatFinding(f)}`);
+    if (found.length > 10) say(`  ... ${found.length - 10} more: quietloop guard`);
+  };
   if (tamper.length) {
-    say(`GUARD: ${tamper.length} possible test/check tampering finding(s) since HEAD${project.guard.block ? "" : " (warning)"}:`);
-    for (const f of tamper.slice(0, 10)) say(`  ${formatFinding(f)}`);
-    if (tamper.length > 10) say(`  ... ${tamper.length - 10} more: quietloop guard`);
+    say(`GUARD: ${tamper.length} possible test/check tampering finding(s) since HEAD${blocks(settings) ? "" : " (warning)"}:`);
+    list(tamper);
   }
-  const blockedByGuard = Boolean(project.guard.block && tamper.length);
+  if (committed.length) {
+    const what = `GUARD: ${committed.length}${tamper.length ? " more" : ""} already committed since ${since.ref}`;
+    if (blocks(settings)) { say(`${what}:`); list(committed); } else say(`${what}: quietloop guard${opts.guardBase ? ` --base ${since.ref}` : ""}`);
+  }
+  tamper = [...tamper, ...committed];
+  const blockedByGuard = blocks(settings) && tamper.length > 0;
   const ok = run.state === "SUCCEEDED" && !blockedByGuard;
   const result = ok ? "pass" : "fail";
   const reasons = [
@@ -840,6 +860,11 @@ export function why(root: string, args: string[]): void {
   console.log(state.passed?.[name] === key ? "  status:   passed on these exact inputs, so it will be skipped" : "  status:   not passed on these inputs, so it will run");
 }
 
+// Files a reviewer never needs line by line: prose, lockfiles, snapshots, minified/generated output.
+// They stay in the file list (marked ~) but are left out of review.diff to save the reviewer's tokens.
+const REVIEW_NOISE = ["**/*.md", "**/*.mdx", "docs/**", "**/package-lock.json", "**/yarn.lock", "**/pnpm-lock.yaml", "**/bun.lock", "**/bun.lockb", "**/Cargo.lock", "**/poetry.lock", "**/go.sum", "**/*.snap", "**/*.min.js", "**/*.min.css", "**/*.map"];
+const isReviewNoise = matcher(REVIEW_NOISE);
+
 const reviewEvent = (result: string) => ({ kind: "review", result, pass: 0, fail: 0, skip: 0, secsRun: 0, secsSaved: 0, rawChars: 0, shownChars: 0 });
 
 export function reviewScope(root: string, args: string[]): void {
@@ -858,8 +883,9 @@ export function reviewScope(root: string, args: string[]): void {
   if (files.length === 0) { record({ kind: "review", repo, outcome: "nothing" }); track(reviewEvent("nothing")); console.log("REVIEW: nothing changed"); return; }
   if (state.reviewed === reviewKey) { record({ kind: "review", repo, outcome: "already" }); track(reviewEvent("already")); console.log(`REVIEW: already done for this exact code (tree ${tree.slice(0, 8)})`); return; }
 
-  let diff = git(["diff", base], { cwd: root });
-  for (const f of untracked) {
+  const noise = files.filter(isReviewNoise);
+  let diff = git(["diff", "-U1", base, "--", ".", ...REVIEW_NOISE.map((g) => ":(exclude,glob)" + g)], { cwd: root });
+  for (const f of untracked.filter((u) => !isReviewNoise(u))) {
     diff += git(["diff", "--no-index", "--", "/dev/null", f], { cwd: root, allowFail: true });
   }
   const diffPath = path.join(stateDir(root), "review.diff");
@@ -867,7 +893,8 @@ export function reviewScope(root: string, args: string[]): void {
 
   const hits = project.reviewTriggers.length ? files.filter(matcher(project.reviewTriggers)) : [];
   console.log(`REVIEW SCOPE vs ${bi >= 0 ? args[bi + 1] : "HEAD"}: ${files.length} file(s), ${diff.split("\n").length} diff lines -> ${path.relative(root, diffPath).replace(/\\/g, "/")}`);
-  for (const f of files) console.log(`  ${hits.includes(f) ? "!" : " "} ${f}`);
+  for (const f of files) console.log(`  ${hits.includes(f) ? "!" : noise.includes(f) ? "~" : " "} ${f}`);
+  if (noise.length) console.log(`  (~ = ${noise.length} prose/lockfile/generated file(s) left out of the diff)`);
   console.log(hits.length
     ? `REVIEW: NEEDED (${hits.length} risky file(s), marked !). Give the reviewer .claude/state/review.diff.`
     : "REVIEW: optional (no risky paths touched).");

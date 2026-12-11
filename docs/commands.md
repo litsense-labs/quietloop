@@ -59,11 +59,20 @@ Shows the check-policy fingerprint and pin state, or pins/unpins it. Pinning and
 
 ### `quietloop guard [--base <ref>] [--json]`
 
-Lists changes that can make checks pass without fixing anything (deleted or skipped tests, removed or weakened assertions, changed expected values, new suppressions, weakened settings, edits to the check config). Compares with `HEAD` (uncommitted changes) or the merge base with `--base`. Exit 1 when there are findings.
+Lists changes that can make checks pass without fixing anything (deleted or skipped tests, removed or weakened assertions, changed expected values, new suppressions, weakened settings, edits to the check config). Exit 1 when there are findings.
+
+Without `--base`, it compares with the first of these that exists, and names it in the output:
+
+1. where the work left `origin`'s default branch;
+2. where it left `origin/main` or `origin/master`, whichever is nearer;
+3. where it left the local `main` or `master`;
+4. the last commit, shown as `uncommitted changes only`. This is also what you get on `main` itself with no remote.
+
+With `--base`, it compares with where the work left that branch or commit. The guard settings come from the same place: see [config.md](config.md).
 
 ### `quietloop receipt [--workflow <name>] [--base <ref>] [--out <file>] [--json | --in-toto]`
 
-Evidence of what ran on exactly this code: markdown by default, the v3 JSON with `--json`, an in-toto statement with `--in-toto`. Exit 1 when not verified. See [evidence.md](evidence.md).
+Evidence of what ran on exactly this code: markdown by default, the v3 JSON with `--json`, an in-toto statement with `--in-toto`. The tamper guard compares as in `quietloop guard`. Exit 1 when not verified, 2 when `--base` names an unknown branch or commit. See [evidence.md](evidence.md).
 
 ### `quietloop verify-receipt <receipt.json>`
 

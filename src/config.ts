@@ -1,6 +1,7 @@
 // Loads the repo's check config into a Project: quietloop.yml (version 1) if present, else .claude/gates.json.
 // Both are validated strictly: unknown keys, bad names, paths that leave the repo, unknown jobs, cycles and
 // invalid adapter options are errors, never silently ignored.
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -301,19 +302,31 @@ export function rawGuardConfig(root: string): { guard?: GuardConfig; hook?: Hook
   } catch {
     const file = configFile(root);
     if (!file) return {};
-    let raw: unknown;
-    try {
-      const bytes = readFileSync(path.join(root, file));
-      if (bytes.length > MAX_CONFIG_BYTES) return {};
-      const text = bytes.toString("utf8");
-      raw = file === LEGACY_FILE ? JSON.parse(text) : parseDocument(text, { uniqueKeys: true }).toJS({ maxAliasCount: 50 });
-    } catch { return {}; }
-    if (!raw || typeof raw !== "object") return {};
-    const r = raw as { guard?: unknown; hook?: unknown };
-    const g = GuardSchema.safeParse(r.guard);
-    const h = HookSchema.safeParse(r.hook);
-    return { ...(g.success && g.data ? { guard: g.data } : {}), ...(h.success && h.data ? { hook: h.data } : {}) };
+    try { return guardSections(file, readFileSync(path.join(root, file))); } catch { return {}; }
   }
+}
+
+function guardSections(file: string, bytes: Buffer): { guard?: GuardConfig; hook?: HookConfig } {
+  if (bytes.length > MAX_CONFIG_BYTES) return {};
+  let raw: unknown;
+  try {
+    const text = bytes.toString("utf8");
+    raw = file === LEGACY_FILE ? JSON.parse(text) : parseDocument(text, { uniqueKeys: true }).toJS({ maxAliasCount: 50 });
+  } catch { return {}; }
+  if (!raw || typeof raw !== "object") return {};
+  const r = raw as { guard?: unknown; hook?: unknown };
+  const g = GuardSchema.safeParse(r.guard);
+  const h = HookSchema.safeParse(r.hook);
+  return { ...(g.success && g.data ? { guard: g.data } : {}), ...(h.success && h.data ? { hook: h.data } : {}) };
+}
+
+/** The guard and hook settings as of a commit, read as tolerantly as rawGuardConfig; null when it has no config file. */
+export function guardConfigAt(root: string, commit: string): { guard?: GuardConfig; hook?: HookConfig } | null {
+  for (const file of [...YAML_FILES, LEGACY_FILE]) {
+    const r = spawnSync("git", ["show", `${commit}:./${file}`], { cwd: root, maxBuffer: 64 * 1024 * 1024 });
+    if (r.status === 0) return guardSections(file, r.stdout);
+  }
+  return null;
 }
 
 /** A stable JSON form (sorted keys), so equal configs always hash the same. */

@@ -1,4 +1,4 @@
-// quietloop 0.11.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.11.1: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
@@ -7,21 +7,26 @@ import {
   loadState,
   saveState,
   snapshot
-} from "./chunk-2CZ5VVC6.js";
+} from "./chunk-4VIHGMUT.js";
+import {
+  findBase,
+  guardSettings,
+  namedBase
+} from "./chunk-SO7PLK6F.js";
 import {
   pinStatus,
   workflowFingerprint
-} from "./chunk-DGEYKQR5.js";
+} from "./chunk-N4OI6MOP.js";
 import {
   VERSION
-} from "./chunk-XBCIWLNK.js";
+} from "./chunk-CZTQ3RNX.js";
 import {
   loadProject,
   sha256
-} from "./chunk-4AINSUAK.js";
+} from "./chunk-ACR3BGUZ.js";
 import {
   readJUnit
-} from "./chunk-TOHS4GT2.js";
+} from "./chunk-U6V6DTTE.js";
 
 // src/receipt.ts
 import { execFileSync } from "node:child_process";
@@ -104,9 +109,10 @@ function buildReceipt(root, { base: ref, workflow } = {}) {
     }
     return { ...base2, result: "not-run", evidence: null };
   });
-  let base = "HEAD";
-  if (ref) base = git(root, ["merge-base", ref, "HEAD"]) || "HEAD";
-  const tamper = guard(root, project.guard, base).map(({ id, file, line, detail }) => ({ id, file, line, detail }));
+  const found = ref ? namedBase(root, ref) : findBase(root);
+  if (!found) throw new Error(`Unknown base: ${ref}`);
+  const { commit: base, label } = found;
+  const tamper = guard(root, guardSettings(root, base), base).map(({ id, file, line, detail }) => ({ id, file, line, detail }));
   const pin = pinStatus(root, project);
   const reviewed = Boolean(state.reviewed && state.reviewed.startsWith(snap.tree));
   const head = git(root, ["rev-parse", "HEAD"]);
@@ -126,7 +132,7 @@ function buildReceipt(root, { base: ref, workflow } = {}) {
     tool: `quietloop ${VERSION}`,
     createdAt: (/* @__PURE__ */ new Date()).toISOString(),
     note: NOTE,
-    code: { tree: snap.tree, commit: head || null, uncommitted: dirty, base: ref ?? "HEAD" },
+    code: { tree: snap.tree, commit: head || null, uncommitted: dirty, base: label },
     config: { file: project.file, sha256: project.sha256 },
     policy: { fingerprint: pin.fingerprint, pin: pin.state, expected: pin.expected },
     workflow: { name: wf.name, fingerprint: workflowFingerprint(project, wf.name === "all" ? wf.jobs : [wf.name]) },

@@ -264,7 +264,7 @@ The following count as failures even when the tool exits with code 0: a report t
 
 ## Tamper guard
 
-After every run, quietloop compares your changes with the last commit (or, with `--base`, with a branch) and reports anything that could make checks pass without fixing the code.
+After every run, quietloop looks at everything you changed since your branch left `main`, committed or not, and reports anything that could make checks pass without fixing the code.
 
 | Finding | Example |
 |---|---|
@@ -277,9 +277,13 @@ After every run, quietloop compares your changes with the last commit (or, with 
 | `config-weakened` | `"strict": false`, a lint rule set to `"off"`, `continue-on-error: true`, `\|\| true` |
 | `test-script-changed`, `gates-config-changed` | The commands or configuration that define "green" were edited |
 
-A finding is a prompt to look, not proof of wrongdoing: tests are sometimes deleted for good reasons. By default findings are warnings. To make them fail the run, set `guard: { block: true }`. To accept an intended change, add it to `guard: { allow: ["test-deleted:legacy/**"] }` (a finding id, optionally followed by a path glob). Run `quietloop guard --base main` to review a whole branch.
+A finding is a prompt to look, not proof of wrongdoing: tests are sometimes deleted for good reasons. By default findings are warnings. To make them fail the run, set `guard: { block: true }`. To accept an intended change, add it to `guard: { allow: ["test-deleted:legacy/**"] }` (a finding id, optionally followed by a path glob).
 
-With the Claude Code auto-check installed, findings that are new in the agent's turn stop the agent once and ask it to undo the change or explain it to you.
+**A change can't loosen the guard that checks it.** Guard settings edited in a change can only make it stricter. An `allow` entry, or turning the guard off, counts once it is merged into the branch the change is compared with, or when a person pins the policy.
+
+**What it compares with:** where your work left `origin`'s default branch (or `origin/main` or `origin/master`), else your local `main` or `master`. With neither, or when you work directly on `main` without a remote, it can see only uncommitted changes, and says `uncommitted changes only`. Use `--base <ref>` to choose another branch or commit.
+
+With the Claude Code auto-check installed, findings that are new in the agent's turn, even if it already committed them, stop the agent once and ask it to undo the change or explain it to you.
 
 ## Verification receipts
 
@@ -295,7 +299,7 @@ Workflow: full (`7a01c3d9e2f4`) · config quietloop.yml · policy pinned and mat
 | test | pass, 412/412 tests | observed | 2026-12-07 13:10 | 10s |
 | build | pass | observed | 2026-12-07 13:11 | 35s |
 
-Tamper guard vs main: no deleted or skipped tests, removed or weakened assertions, silenced checks or weakened settings.
+Tamper guard vs origin/main (26de3d4e): no deleted or skipped tests, removed or weakened assertions, silenced checks or weakened settings.
 ```
 
 `quietloop receipt` lists each job of the `full` workflow (or `--workflow <name>`) and whether it passed on **exactly** the current code, uncommitted changes included. A job that passed before the code changed shows as "not run".
@@ -328,7 +332,7 @@ quietloop policy unpin
 Once a policy is pinned, a run whose policy differs is **blocked** before anything executes (`RESULT: FAIL (policy)`), `quietloop validate` exits 1, and receipts are `not-verified`, until a person reviews the change and pins again. This prevents an agent from quietly making a test job optional, removing it from a workflow or replacing its command.
 
 - **Locally**, pins are stored in `~/.quietloop/pins.json`, outside the repository. `pin` and `unpin` refuse to run in CI, under a detected AI agent, through MCP, or without an interactive terminal.
-- **In CI**, provide the expected fingerprint through `QUIETLOOP_POLICY_SHA256` or the GitHub Action's `policy` input, sourced from a protected repository variable that a pull request cannot change. This is the stronger guarantee.
+- **In CI**, provide the expected fingerprint through `QUIETLOOP_POLICY_SHA256` or the GitHub Action's `policy` input, sourced from a protected repository variable that a pull request cannot change. This is the stronger guarantee. Where there is also a local pin, both must match.
 
 ## Continuous integration
 

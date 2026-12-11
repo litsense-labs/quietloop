@@ -1,16 +1,16 @@
-// quietloop 0.11.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.11.1: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
   detectAgent
-} from "./chunk-2Z3RN46M.js";
+} from "./chunk-L36AL3MD.js";
 import {
   home
-} from "./chunk-IES4S7ZU.js";
+} from "./chunk-TPHIYMZ7.js";
 import {
   canonical,
   sha256
-} from "./chunk-4AINSUAK.js";
+} from "./chunk-ACR3BGUZ.js";
 
 // src/policy.ts
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -75,11 +75,14 @@ function readPin(root) {
 }
 function pinStatus(root, p, env = process.env) {
   const fingerprint = policyFingerprint(p);
+  const pins = [];
+  const local = readPin(root);
+  if (local) pins.push({ source: "local", expected: local.fingerprint });
   const fromEnv = env.QUIETLOOP_POLICY_SHA256?.trim();
-  if (fromEnv) return { fingerprint, expected: fromEnv, source: "env", state: fromEnv === fingerprint ? "match" : "mismatch" };
-  const pin = readPin(root);
-  if (!pin) return { fingerprint, expected: null, source: null, state: "none" };
-  return { fingerprint, expected: pin.fingerprint, source: "local", state: pin.fingerprint === fingerprint ? "match" : "mismatch" };
+  if (fromEnv) pins.push({ source: "env", expected: fromEnv });
+  if (!pins.length) return { fingerprint, expected: null, source: null, state: "none" };
+  const wrong = pins.find((pin) => pin.expected !== fingerprint);
+  return { fingerprint, ...wrong ?? pins[0], state: wrong ? "mismatch" : "match" };
 }
 function pinRefusal(env = process.env, tty = Boolean(process.stdin.isTTY && process.stdout.isTTY)) {
   if (env.CI && env.CI !== "false" && env.CI !== "0") return "not in CI: give the expected fingerprint with QUIETLOOP_POLICY_SHA256 instead";

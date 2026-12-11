@@ -1,6 +1,6 @@
 {
   "name": "quietloop",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "Cheap, honest verification for AI coding agents: cached failures-only check workflows, tool adapters, a test-tampering guard and verification receipts.",
   "keywords": [
     "ai",

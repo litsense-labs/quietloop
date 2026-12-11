@@ -1,13 +1,12 @@
-// quietloop 0.11.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.11.1: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
-  stateDir
-} from "./chunk-2CZ5VVC6.js";
+  configHints
+} from "./chunk-5BL3TTVO.js";
 import {
-  findRun,
-  listRuns
-} from "./chunk-PMSZZIFY.js";
+  stateDir
+} from "./chunk-4VIHGMUT.js";
 import {
   pinRefusal,
   pinStatus,
@@ -16,16 +15,20 @@ import {
   removePin,
   workflowFingerprint,
   writePin
-} from "./chunk-DGEYKQR5.js";
+} from "./chunk-N4OI6MOP.js";
+import {
+  findRun,
+  listRuns
+} from "./chunk-IBIYSEEP.js";
 import {
   ConfigError,
   configFile,
   loadProject
-} from "./chunk-4AINSUAK.js";
+} from "./chunk-ACR3BGUZ.js";
 import {
   ADAPTERS,
   findPackage
-} from "./chunk-2RI2X7FG.js";
+} from "./chunk-YZDPU7NN.js";
 
 // src/commands.ts
 import { existsSync, readFileSync } from "node:fs";
@@ -102,10 +105,12 @@ function validateCommand(root, args) {
     process.exit(e instanceof ConfigError ? 1 : 2);
   }
   const pin = pinStatus(root, p);
+  const hints = configHints(p);
   if (json) {
-    console.log(JSON.stringify({ valid: true, config: p.file, sha256: p.sha256, jobs: Object.keys(p.jobs).length, workflows: Object.keys(p.workflows), policy: { fingerprint: pin.fingerprint, pin: pin.state, source: pin.source, expected: pin.expected } }, null, 2));
+    console.log(JSON.stringify({ valid: true, hints, config: p.file, sha256: p.sha256, jobs: Object.keys(p.jobs).length, workflows: Object.keys(p.workflows), policy: { fingerprint: pin.fingerprint, pin: pin.state, source: pin.source, expected: pin.expected } }, null, 2));
   } else {
     console.log(`VALID: ${p.file} \xB7 ${Object.keys(p.jobs).length} jobs \xB7 workflows: ${Object.keys(p.workflows).join(", ") || "(none)"}`);
+    for (const h of hints) console.log(`HINT: ${h}`);
     console.log(`Policy fingerprint: ${pin.fingerprint}`);
     console.log(pin.state === "none" ? "Pin: none (quietloop policy pin, run by a person, makes any later change to the checks block until re-approved)" : pin.state === "match" ? `Pin: matches (${pin.source === "env" ? "QUIETLOOP_POLICY_SHA256" : "local pin"})` : `Pin: MISMATCH: pinned ${pin.expected.slice(0, 12)}, config is ${pin.fingerprint.slice(0, 12)}. Runs are BLOCKED until a person reviews the change and pins again.`);
   }

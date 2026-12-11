@@ -9,7 +9,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { check, parseArgs, type CheckOptions } from "./gate.js";
-import { loadProject } from "./config.js";
+import { blocks, guardSettings } from "./guard-base.js";
 import { buildReceipt, inToto, toMarkdown, VERDICT, type Receipt } from "./receipt.js";
 
 const mergeBase = (root: string, ref: string): string | null => {
@@ -65,6 +65,8 @@ export async function ciCommand(root: string, args: string[], env: NodeJS.Proces
   try { opts = parseArgs(rest.length ? rest : ["full"]); } catch (e) { console.error((e as Error).message); return 2; }
   if (opts.changed) { console.error("quietloop ci runs whole checks; --changed is for local work."); return 2; }
 
+  opts.guardBase = base ?? "HEAD"; // the run and the receipt judge the same change
+
   let checksOk: boolean;
   let failedChecks: string[] = [];
   try {
@@ -78,7 +80,7 @@ export async function ciCommand(root: string, args: string[], env: NodeJS.Proces
   if (!base) console.log("No earlier commit to compare with (a new branch?): the tamper guard looked only at uncommitted changes.");
 
   // The receipt is built before any file is written, so its tree is the code that was checked.
-  const r = buildReceipt(root, { base: base ?? undefined, workflow: opts.targets.length === 1 ? opts.targets[0] : undefined });
+  const r = buildReceipt(root, { base: base ?? "HEAD", workflow: opts.targets.length === 1 ? opts.targets[0] : undefined });
   const dir = path.resolve(root, out ?? (env.RUNNER_TEMP ? path.join(env.RUNNER_TEMP, "quietloop") : path.join(".claude", "state")));
   mkdirSync(dir, { recursive: true });
   const file = (ext: string): string => path.join(dir, `quietloop-receipt.${ext}`);
@@ -87,7 +89,7 @@ export async function ciCommand(root: string, args: string[], env: NodeJS.Proces
   writeFileSync(file("intoto.json"), JSON.stringify(inToto(r), null, 2) + "\n");
   writeFileSync(file("md"), md);
 
-  const block = Boolean(loadProject(root).guard.block);
+  const block = blocks(guardSettings(root, (base && mergeBase(root, base)) || "HEAD"));
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, md + "\n");
   if (env.GITHUB_ACTIONS === "true") for (const line of annotations(r, failedChecks, block)) console.log(line);
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `verdict=${r.verdict}\nreceipt=${file("json")}\nreceipt-dir=${dir}\n`);

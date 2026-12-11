@@ -129,8 +129,11 @@ test("guard command: works without a config, exit 1 on findings, allow list, --j
     assert.match(r.stdout, /TAMPER test-deleted: src\/sum\.test\.ts/);
     const j = JSON.parse(cli(dir, "guard", "--json").stdout);
     assert.equal(j.findings[0].id, "test-deleted");
-    // adding the config is itself a gates-config change, so it is allowed too
-    writeFileSync(path.join(dir, ".claude", "gates.json"), JSON.stringify({ guard: { allow: ["test-deleted:src/**", "gates-config-changed"] } }));
+    // an exception counts once it is committed: the change it is made in can't excuse itself
+    writeFileSync(path.join(dir, ".claude", "gates.json"), JSON.stringify({ guard: { allow: ["test-deleted:src/**"] } }));
+    assert.equal(cli(dir, "guard").status, 1);
+    const sh = (...a) => spawnSync("git", a, { cwd: dir });
+    sh("add", "--", ".claude/gates.json"); sh("commit", "-qm", "allow", "--", ".claude/gates.json");
     assert.equal(cli(dir, "guard").status, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

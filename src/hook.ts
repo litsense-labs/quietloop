@@ -5,14 +5,16 @@
 //                      at most 3 rounds; then it stops and tells you. Unchanged code → no-op.
 //                      Tamper guard: findings that are new this turn (a deleted test, a skipped test,
 //                      a silenced check...) block once; the agent must explain them, then may finish.
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { check, loadState, saveState, snapshot, repoRoot } from "./gate.js";
-import { configExists, loadProject, rawGuardConfig } from "./config.js";
+import { check, hasState, loadState, saveState, snapshot, repoRoot } from "./gate.js";
+import { configExists, guardConfigAt, loadProject, rawGuardConfig } from "./config.js";
 import { guard, formatFinding } from "./guard.js";
+import { guardSettings } from "./guard-base.js";
 import { binPath as packageBin } from "./meta.js";
-import type { HookConfig, GuardConfig, SessionState, State } from "./types.js";
+import type { SessionState, State } from "./types.js";
 
 interface HookInput { cwd?: string; session_id?: string }
 export type HookOutput = { decision: "block"; reason: string } | { systemMessage: string } | null;
@@ -27,14 +29,17 @@ function readStdin(): HookInput {
   try { return JSON.parse(readFileSync(0, "utf8") || "{}"); } catch { return {}; }
 }
 
-function readConfig(root: string): { guard: GuardConfig; hook: HookConfig } {
-  const c = rawGuardConfig(root);
-  return { guard: c.guard ?? {}, hook: c.hook ?? {} };
+function commitOf(root: string, ref: string): string | null {
+  const r = spawnSync("git", ["rev-parse", "-q", "--verify", `${ref}^{commit}`], { cwd: root, encoding: "utf8" });
+  return r.status === 0 ? r.stdout.trim() : null;
 }
 
-function guardKeys(root: string): string[] {
-  try { return guard(root, readConfig(root).guard).map((f) => f.key ?? ""); } catch { return []; }
-}
+/** The commit the turn started from, so that committing during the turn hides nothing. */
+const startOf = (root: string, s: SessionState): string => (s.turnHead && commitOf(root, s.turnHead)) || "HEAD";
+
+const findings = (root: string, start: string): ReturnType<typeof guard> => {
+  try { return guard(root, guardSettings(root, start), start); } catch { return []; }
+};
 
 function rootFor(cwd?: string): string | null {
   try { return repoRoot(cwd || process.cwd()); } catch { return null; }
@@ -50,11 +55,19 @@ function session(state: State, id?: string): SessionState {
 
 export function turnStart(input: HookInput = readStdin()): void {
   const root = rootFor(input.cwd);
-  if (!root || !configExists(root)) return;
+  if (!root) return;
+  const here = configExists(root);
+  if (!here && !hasState(root)) return; // quietloop isn't used here: create nothing
   const state = loadState(root);
   const s = session(state, input.session_id);
+  if (!here) { // a person removed it: the last turn's start no longer applies
+    delete s.turnHead;
+    saveState(root, state);
+    return;
+  }
   s.turnTree = snapshot(root).tree;
-  s.guardKeys = guardKeys(root); // findings that existed before this turn are not the agent's doing
+  s.turnHead = commitOf(root, "HEAD") ?? undefined;
+  s.guardKeys = findings(root, startOf(root, s)).map((f) => f.key ?? ""); // findings that existed before this turn are not the agent's doing
   s.rounds = 0;
   s.at = new Date().toISOString();
   saveState(root, state);
@@ -63,21 +76,28 @@ export function turnStart(input: HookInput = readStdin()): void {
 /** Returns the JSON to print for Claude Code (or null to let it stop). */
 export async function stop(input: HookInput = readStdin()): Promise<HookOutput> {
   const root = rootFor(input.cwd);
-  if (!root || !configExists(root)) return null;
-  const config = readConfig(root);
-  if (config.hook.enabled === false) return null;
+  if (!root) return null;
+  const gone = !configExists(root);
+  if (gone && !hasState(root)) return null;
   let state = loadState(root);
   let s = session(state, input.session_id);
+  if (gone && !s.turnHead) return null; // quietloop isn't used here
+  // Neither switching the hook off nor deleting the config during the turn silences it.
+  const start = startOf(root, s);
+  const before = guardConfigAt(root, start);
+  const hook = rawGuardConfig(root).hook ?? {};
+  if (gone && !before) return null;
+  if (hook.enabled === false && (!before || before.hook?.enabled === false)) return null;
   const tree = snapshot(root).tree;
   if (s.turnTree && s.turnTree === tree) return null; // nothing changed this turn: nothing to check
 
   const lines: string[] = [];
-  const targets = config.hook.profile ? [config.hook.profile] : ["quick"];
-  const changed = config.hook.changed ?? true;
+  const targets = hook.profile ? [hook.profile] : ["quick"];
+  const changed = hook.changed ?? true;
   let ok: boolean;
   try {
     loadProject(root); // a broken config is reported as red, not as a crashed hook
-    ({ ok } = await check(root, { targets, changed, force: false, json: false, maxLines: 40 }, (l) => lines.push(l)));
+    ({ ok } = await check(root, { targets, changed, force: false, json: false, maxLines: 40, guardBase: start }, (l) => lines.push(l)));
   } catch (e) {
     ok = false;
     lines.push(`quietloop could not run the checks: ${(e as Error).message}`);
@@ -88,25 +108,23 @@ export async function stop(input: HookInput = readStdin()): Promise<HookOutput> 
   s.at = new Date().toISOString();
 
   // Tamper findings new this turn block once; after the agent has explained them, they don't block again.
-  let fresh: ReturnType<typeof guard> = [];
-  try {
-    const seen = new Set([...(s.guardKeys ?? []), ...(s.guardAcked ?? [])]);
-    fresh = guard(root, config.guard).filter((f) => !seen.has(f.key ?? ""));
-  } catch { fresh = []; }
+  const seen = new Set([...(s.guardKeys ?? []), ...(s.guardAcked ?? [])]);
+  const fresh = findings(root, start).filter((f) => !seen.has(f.key ?? ""));
   if (fresh.length) {
     s.guardAcked = [...(s.guardAcked ?? []), ...fresh.map((f) => f.key ?? "")].slice(-500);
     saveState(root, state);
     const list = fresh.slice(0, 15).map(formatFinding).join("\n");
-    const checks = ok ? "Checks are green, but" : "Checks are also red, and";
+    const checks = gone ? "The check config was removed, and" : ok ? "Checks are green, but" : "Checks are also red, and";
     const reason = [
       `quietloop tamper guard: ${checks} this turn changed tests or check settings in ways that can make checks pass without fixing anything:`,
       list,
       "",
       "If a change only hides a problem, undo it and fix the real cause. If it is intended (for example a test for removed code), keep it and tell the user plainly in your final message what you changed and why. These findings will not block again.",
-      ...(ok ? [] : ["", ...lines]),
+      ...(ok || gone ? [] : ["", ...lines]),
     ].join("\n");
     return { decision: "block", reason };
   }
+  if (gone) return null; // no checks to run
 
   if (ok) {
     s.rounds = 0;

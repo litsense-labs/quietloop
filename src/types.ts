@@ -100,7 +100,7 @@ export interface Claim {
 
 export interface TestCounts { total: number; passed: number; failed: number; skipped: number }
 
-export interface SessionState { turnTree?: string; guardKeys?: string[]; guardAcked?: string[]; rounds?: number; at?: string }
+export interface SessionState { turnTree?: string; turnHead?: string; guardKeys?: string[]; guardAcked?: string[]; rounds?: number; at?: string }
 
 export interface State {
   passed: Record<string, string>;

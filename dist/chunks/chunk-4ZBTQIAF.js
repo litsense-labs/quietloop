@@ -1,4 +1,4 @@
-// quietloop 0.11.0: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
+// quietloop 0.11.1: built from src/ by scripts/build.mjs. Do not edit; edit src/ and run npm run build.
 import { createRequire as __qlCreateRequire } from "node:module";
 const require = __qlCreateRequire(import.meta.url);
 import {
@@ -6,14 +6,14 @@ import {
   MAX_LINES,
   renderCompact,
   structured
-} from "./chunk-4C5GJ5XM.js";
-import {
-  record
-} from "./chunk-IES4S7ZU.js";
+} from "./chunk-HYAQ2BFR.js";
 import {
   VERSION,
   binPath
-} from "./chunk-XBCIWLNK.js";
+} from "./chunk-CZTQ3RNX.js";
+import {
+  record
+} from "./chunk-TPHIYMZ7.js";
 
 // src/mcp.ts
 import { spawn } from "node:child_process";
@@ -26,7 +26,7 @@ var NAME = /^[A-Za-z0-9_][A-Za-z0-9_:.@/-]{0,79}$/;
 var REF = /^[A-Za-z0-9_][A-Za-z0-9_./@^~-]{0,119}$/;
 var RUN_ID = /^(last|\d{8}T\d{6}-[0-9a-f]{6})$/;
 var RECEIPT_PATH = /^(?!-)(?!.*(^|[\\/])\.\.([\\/]|$))[A-Za-z0-9_][A-Za-z0-9_ ./\\-]{0,199}\.json$/;
-var base = { type: "string", description: "Ref to compare with (default HEAD)." };
+var base = { type: "string", description: "Ref to compare with (default: the main branch)." };
 var runId = { type: "string", description: '"last" (default) or a run id.' };
 var changed = { type: "boolean", description: "Only what changed files touch." };
 var detail = { type: "string", enum: [...DETAILS], description: "Reply size; default standard." };
@@ -111,7 +111,7 @@ var TOOLS = [
   {
     name: "review_scope",
     description: "Write .claude/state/review.diff; say if review is needed.",
-    inputSchema: { type: "object", properties: { base }, additionalProperties: false }
+    inputSchema: { type: "object", properties: { base: { ...base, description: "Ref to compare with (default HEAD)." } }, additionalProperties: false }
   }
 ];
 var WIRE_TOOLS = TOOLS.map(({ inputSchema: { additionalProperties: _drop, ...schema }, ...t }) => ({ ...t, inputSchema: schema }));

@@ -13,7 +13,6 @@ import { savings, savingsText, savingsHtml } from "./savings.js";
 import { telemetryStatus, setTelemetry, flush } from "./telemetry.js";
 import { turnStart, stop, installHooks, uninstallHooks, hooksInstalled, defaultSettingsPath } from "./hook.js";
 import { detectCommand, policyCommand, runsCommand, statusCommand, validateCommand, workflowsCommand } from "./commands.js";
-import { rawGuardConfig } from "./config.js";
 import { packageRoot, VERSION } from "./meta.js";
 
 const HELP = `quietloop: keep the AI agent loop quiet. Cached, failures-only checks for AI coding agents
@@ -154,7 +153,7 @@ if (cmd === "--help" || cmd === "-h" || cmd === "help") {
     else if (cmd === "verify-receipt") verifyReceiptCommand(root, rest);
     else if (cmd === "import") importCommand(root, rest);
     else if (cmd === "ci") process.exitCode = await ciCommand(root, rest);
-    else if (cmd === "guard") guardCommand(root, rest, () => rawGuardConfig(root).guard ?? {});
+    else if (cmd === "guard") guardCommand(root, rest);
     else if (cmd === "workflows") workflowsCommand(root, rest);
     else if (cmd === "validate") validateCommand(root, rest);
     else if (cmd === "status") statusCommand(root, rest);
